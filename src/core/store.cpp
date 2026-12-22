@@ -122,7 +122,7 @@ std::vector<Profile> Store::profiles() const {
         snprintf(b, sizeof b, "0x%08X", p.id);
         if (p.folder.empty()) p.folder = paths_.profiles + "/" + b;
         if (p.name.empty()) p.name = std::string("Profile ") + b;
-        p.hasBackup = exists(backupFolder(p) + "/" + kDoneMark);
+        p.canRestore = exists(backupFolder(p) + "/" + kDoneMark) && exists(backupFolder(p) + "/" + kOursMark);
     }
     std::sort(out.begin(), out.end(), [](const Profile& a, const Profile& b) { return a.id < b.id; });
     return out;

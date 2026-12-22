@@ -246,7 +246,7 @@ static void storing() {
     Store st(sp);
     auto ps = st.profiles();
     CHECK(ps.size() == 3);  // 0xDEADBEEF has no account any more
-    CHECK(ps[0].id == 0x10000000 && ps[0].name == "Player One" && !ps[0].hasBackup);
+    CHECK(ps[0].id == 0x10000000 && ps[0].name == "Player One" && !ps[0].canRestore);
     CHECK(ps[1].folder == r + "/profile/0x10000003" && ps[1].name == "Profile 0x10000003");
     CHECK(ps[2].id == 0x1000000A && ps[2].folder == r + "/profile/0x1000000A");
     CHECK(st.restore(ps[0]) == StoreError::NoBackup);
@@ -266,7 +266,7 @@ static void storing() {
     CHECK(get(dir + "/online.json") == "{\"firstName\":\"x\"}" && get(dir + "/version.json") == "{\"v\":1}" && get(dir + "/avatar.png") == "UNRELATED");
     Image cur;
     CHECK(st.currentAvatar(ps[0], cur) && cur.w == 440);
-    CHECK(st.profiles()[0].hasBackup);
+    CHECK(st.profiles()[0].canRestore);
 
     // More changes, including failed ones, keep the first original.
     std::string first = get(dir + "/avatar440.dds");

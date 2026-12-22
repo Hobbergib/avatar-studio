@@ -16,7 +16,7 @@ struct Profile {
     uint32_t id = 0;
     std::string name;
     std::string folder;  // full path of its avatar folder
-    bool hasBackup = false;
+    bool canRestore = false;  // shows an avatar of ours, and the original is kept
 };
 
 enum class StoreError { None, CannotEncode, BackupFailed, NoSpace, WriteFailed, NoBackup };
