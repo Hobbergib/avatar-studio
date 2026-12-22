@@ -64,7 +64,26 @@ test-ui: $(HOST)/ui_test $(BUILD)/samples/.done
 	@rm -rf $(BUILD)/scratch/ui $(BUILD)/shots && mkdir -p $(BUILD)/scratch/ui $(BUILD)/shots
 	@$(HOST)/ui_test $(BUILD)/samples $(BUILD)/scratch/ui $(BUILD)/shots $(PHOTOS)
 .PHONY: test-ui
-test: $(addprefix test-,$(SUITES)) test-ui
+
+# The PS4 program's own files, built for this computer against stand-ins for
+# the PS4 system calls.
+FAKE     := $(BUILD)/fake-ps4
+FAKE_DIR := $(BUILD)/scratch/ps4
+FAKE_SRC := $(CORE) $(UI) src/ui/assets.S src/ps4/main.cpp src/ps4/heap.cpp src/ps4/video.cpp src/ps4/menu_report.cpp tests/ps4_test.cpp
+$(FAKE)/%.cpp.o: %.cpp $(BUILD)/gen/jconfig.h
+	@mkdir -p $(@D)
+	@clang++ -g $(INC) $(CXXSTD) -DAV_PS4 -DAV_TEST_FOLDER='"$(FAKE_DIR)"' $(if $(findstring src/ps4/main,$<),-Dmain=ps4_main) \
+	  -idirafter toolchain/include -MMD -MP -c $< -o $@
+$(FAKE)/%.S.o: %.S $(wildcard assets/*)
+	@mkdir -p $(@D)
+	@clang -c $< -o $@
+$(FAKE)/ps4_test: $(call obj,$(FAKE),$(FAKE_SRC)) $(LIBS_H)
+	@clang++ $^ -o $@ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free -lpthread -lm
+test-ps4: $(FAKE)/ps4_test $(BUILD)/samples/.done
+	@rm -rf $(FAKE_DIR) && mkdir -p $(FAKE_DIR) $(BUILD)/shots-ps4
+	@$(FAKE)/ps4_test $(PHOTOS)/$(if $(wildcard $(PHOTOS)/p01.jpg),p01.jpg,photo.jpg) $(BUILD)/shots-ps4
+.PHONY: test-ps4
+test: $(addprefix test-,$(SUITES)) test-ui test-ps4
 
 # ---- PS4 -------------------------------------------------------------------
 
@@ -77,16 +96,14 @@ OO    := $(abspath toolchain)
 export OO_PS4_TOOLCHAIN := $(OO)
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT := 1
 OOBIN := $(OO)/bin/$(if $(filter Darwin,$(shell uname -s)),macos,linux)
-# EMU=1 builds for an emulator: no GoldHEN, and all folders under one test folder.
-EMU   ?=
-PS4   := $(BUILD)/ps4$(if $(EMU),-emu)
+PS4   := $(BUILD)/ps4
 ROOT  := $(PS4)/pkg
-PKG   := $(BUILD)/avatar-studio$(if $(EMU),-emu).pkg
+PKG   := $(BUILD)/avatar-studio.pkg
 
 JBC      := $(addprefix $(TP)/libjbc/,jailbreak.c kernelrw.c utils.c)
 PS4_SRC  := $(CORE) $(UI) $(wildcard src/ps4/*.cpp) src/ui/assets.S $(JPEG) $(WEBP) $(JBC)
 PS4_ARCH := --target=x86_64-pc-freebsd12-elf -march=btver2 -fPIC -funwind-tables -isysroot $(OO) \
-            -isystem $(OO)/include -D_GNU_SOURCE -DAV_PS4 $(if $(EMU),-DAV_TEST_FOLDER='"/data/avatar-test"')
+            -isystem $(OO)/include -D_GNU_SOURCE -DAV_PS4
 PS4_CC   := clang $(PS4_ARCH) $(INC) $(CSTD)
 PS4_CXX  := clang++ --target=x86_64-pc-freebsd12-elf -nostdinc++ -isystem $(OO)/include/c++/v1 $(PS4_ARCH) $(INC) -I$(TP)/libjbc $(CXXSTD)
 PS4_LIBS := -lc -lkernel -lc++ -lSceVideoOut -lScePad -lSceUserService -lSceSystemService -lSceSysmodule -lSceNet -lSceNetCtl

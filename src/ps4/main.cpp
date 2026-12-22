@@ -65,7 +65,7 @@ int main() {
         return 1;
     }
     Services s;
-#ifdef AV_TEST_FOLDER  // for the emulator, which has no GoldHEN
+#ifdef AV_TEST_FOLDER  // tests/ps4_test.cpp
     const std::string root = AV_TEST_FOLDER;
     s.places = {root + "/avatars", root + "/usb", root, root + "/data", root + "/shots"};
     s.store = {root + "/profile", root + "/home", root + "/avatars/backup"};

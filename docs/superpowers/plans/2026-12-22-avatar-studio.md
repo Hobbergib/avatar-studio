@@ -17,11 +17,11 @@
 5. Console replaced the avatar since our last change: backup is refreshed first. (store)
 
 ## Tasks
-- [ ] 1. Decode: JPEG (scaled), PNG/BMP/GIF, WebP incl. animated, EXIF. Tests on generated files, checked against Pillow.
-- [ ] 2. Edit + DDS: crop maths, colour, shapes, DXT5. Tests decode our DDS with Pillow and compare.
-- [ ] 3. Profile store: list, backup, apply, restore, failure injection.
-- [ ] 4. File listing: sources, filters, stability check.
-- [ ] 5. Renderer and fonts; tile diff verified against full redraw.
-- [ ] 6. Screens; scripted headless run with screenshots of every state.
-- [ ] 7. PS4 platform, sandbox access, menu report, .pkg build.
-- [ ] 8. Run the real executable in a PS4 emulator; validate the .pkg.
+- [x] 1. Decode: JPEG (scaled), PNG/BMP/GIF, WebP incl. animated, EXIF. Tests on generated files, checked against Pillow.
+- [x] 2. Edit + DDS: crop maths, colour, shapes, DXT5. Tests decode our DDS with Pillow and compare.
+- [x] 3. Profile store: list, backup, apply, restore, failure injection.
+- [x] 4. File listing: sources, filters, stability check.
+- [x] 5. Renderer and fonts; tile diff verified against full redraw.
+- [x] 6. Screens; scripted headless run with screenshots of every state.
+- [x] 7. PS4 platform, sandbox access, menu report, .pkg build.
+- [ ] 8. Run the real executable in a PS4 emulator; validate the .pkg. (Package validated. The emulator was not run; `make test-ps4` drives the PS4 program against stand-ins instead.)

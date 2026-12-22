@@ -1,0 +1,224 @@
+// Runs the PS4 program's own main() on this computer. The PS4 system calls
+// are replaced by the small stand-ins below, so this checks our side of the
+// conversation, not Sony's.
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <fstream>
+#include <map>
+#include <string>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <orbis/NetCtl.h>
+#include <orbis/Pad.h>
+#include <orbis/VideoOut.h>
+#include <orbis/libkernel.h>
+
+#include "../src/core/decode.h"
+#include "../src/core/dds.h"
+#include "../src/core/store.h"
+#include "../src/ps4/menu_report.h"
+#include "../src/ps4/video.h"
+#include "check.h"
+
+using namespace av;
+int g_failed = 0, g_checks = 0;
+int ps4_main();
+
+static const std::string kRoot = AV_TEST_FOLDER;
+static std::string g_shots;
+static std::atomic<int64_t> g_direct{0};
+static std::atomic<int> g_directCalls{0};
+static Pixel* g_buffers[2];
+static int64_t g_submitted = 0, g_shown = 0;
+static int g_lastBuffer = -1, g_prios = 0;
+static uint64_t g_micros = 5000000;
+static bool g_running = false, g_splash = true;
+static void onFlip(int buffer);
+
+extern "C" {
+size_t sceKernelGetDirectMemorySize() { return size_t(5) << 30; }
+int32_t sceKernelAllocateDirectMemory(off_t, off_t, size_t n, size_t align, int32_t, off_t* out) {
+    static std::atomic<int64_t> next{0};
+    CHECK(n % 0x4000 == 0 && align % 0x4000 == 0);
+    *out = next.fetch_add(int64_t(n)) + 0x4000;
+    g_direct += int64_t(n);
+    g_directCalls++;
+    return 0;
+}
+int32_t sceKernelMapDirectMemory(void** at, size_t n, int32_t, int32_t, off_t, size_t align) {
+    char* p = static_cast<char*>(mmap(nullptr, n + align, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+    if (p == MAP_FAILED) return -1;
+    char* a = reinterpret_cast<char*>((reinterpret_cast<uintptr_t>(p) + align - 1) & ~(align - 1));
+    if (a > p) munmap(p, size_t(a - p));
+    munmap(a + n, size_t(p + align - a));
+    *at = a;
+    return 0;
+}
+int32_t sceKernelMunmap(void* p, size_t n) { return munmap(p, n); }
+int32_t sceKernelReleaseDirectMemory(off_t, size_t n) { g_direct -= int64_t(n); return 0; }
+uint64_t sceKernelGetProcessTime(void) { return g_micros; }
+int32_t sceKernelCreateEqueue(OrbisKernelEqueue* q, const char*) { *q = 7; return 0; }
+int32_t sceKernelWaitEqueue(OrbisKernelEqueue q, OrbisKernelEvent*, int32_t, int32_t* n, OrbisKernelUseconds*) {
+    CHECK(q == 7);
+    usleep(300);
+    g_shown = g_submitted;  // the TV refreshed
+    *n = 1;
+    return 0;
+}
+int32_t sceKernelDebugOutText(int32_t, const char*, ...) { return 0; }
+int32_t sceKernelGetSystemSwVersion(OrbisKernelSwVersion* v) { strcpy(v->VersionString, "14.020.001"); return 0; }
+int scePthreadSetprio(pthread_t, int p) { CHECK(p > 700 && p <= 767); g_prios++; return 0; }
+int32_t sceVideoOutOpen(OrbisUserServiceUserId, int32_t, int32_t, const void*) { return 3; }
+int32_t sceVideoOutAddFlipEvent(OrbisKernelEqueue, int32_t, void*) { return 0; }
+void sceVideoOutSetBufferAttribute(void*, uint32_t, uint32_t, uint32_t, uint32_t w, uint32_t h, uint32_t pitch) { CHECK(w == 1920 && h == 1080 && pitch == 1920); }
+int32_t sceVideoOutRegisterBuffers(int32_t, int32_t, void* const* b, int32_t n, const OrbisVideoOutBufferAttribute*) {
+    CHECK(n == 2);
+    for (int i = 0; i < 2; i++) { g_buffers[i] = static_cast<Pixel*>(b[i]); CHECK(reinterpret_cast<uintptr_t>(b[i]) % (2 << 20) == 0); }
+    return 0;
+}
+int32_t sceVideoOutSetFlipRate(int32_t, int32_t) { return 0; }
+int32_t sceVideoOutGetFlipStatus(int32_t, OrbisVideoOutFlipStatus* s) { memset(s, 0, sizeof *s); s->flipArg = g_shown ? g_shown : -1; return 0; }
+int32_t sceVideoOutSubmitFlip(int32_t h, int32_t b, uint32_t mode, int64_t arg) {
+    CHECK(h == 3 && mode == 1 && b != g_lastBuffer && arg == g_submitted + 1);
+    CHECK(g_shown == g_submitted);  // never draws on a buffer that is on screen
+    g_lastBuffer = b;
+    g_submitted = arg;
+    g_micros += 16667;
+    if (g_running) onFlip(b);
+    return 0;
+}
+int32_t sceNetInit() { return 0; }
+int32_t sceNetCtlInit() { return 0; }
+int32_t sceNetCtlGetInfo(int32_t what, OrbisNetCtlInfo* i) { CHECK(what == 14); strcpy(i->ip_address, "192.168.1.20"); return 0; }
+uint32_t sceSysmoduleLoadModuleInternal(int) { return 0; }
+int32_t sceUserServiceInitialize(void*) { return 0; }
+int32_t sceUserServiceGetInitialUser(int32_t* u) { *u = 0x10000001; return 0; }
+int32_t sceUserServiceGetForegroundUser(int32_t* u) { *u = 0x10000001; return 0; }
+int32_t sceSystemServiceHideSplashScreen(void) { CHECK(g_submitted == 1); g_splash = false; return 0; }
+int32_t scePadInit(void) { return 0; }
+int32_t scePadOpen(int32_t u, int32_t, int32_t, void*) { CHECK(u == 0x10000001); return 9; }
+
+// What the person does, by frame. Frames are about 1 ms apart here, so the
+// waits leave room for work in the background.
+struct Act { int frame; uint32_t buttons; uint8_t ry; };
+static const Act kScript[] = {
+    {300, 0x80000000u | ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_CROSS, 128},  // a system menu is in front: ignored
+    {600, ORBIS_PAD_BUTTON_CROSS, 128},     // open the picture
+    {1200, 0, 20}, {1210, 0, 20}, {1220, 0, 20},  // zoom in
+    {1500, ORBIS_PAD_BUTTON_CROSS, 128},    // preview
+    {2100, ORBIS_PAD_BUTTON_CROSS, 128},    // set
+};
+int32_t scePadReadState(int32_t h, OrbisPadData* d) {
+    CHECK(h == 9);
+    d->connected = 1;
+    d->leftStick = {130, 124};  // a slightly worn stick
+    d->rightStick = {127, 128};
+    for (const Act& a : kScript)
+        if (g_submitted >= a.frame && g_submitted < a.frame + 4) { d->buttons = a.buttons; d->rightStick.y = a.ry; }
+    return 0;
+}
+}
+
+static void shot(int b, const char* name) {
+    Image im(kScreenW, kScreenH);
+    memcpy(im.px.data(), g_buffers[b], im.px.size() * 4);
+    auto png = encodePng(im);
+    std::ofstream(g_shots + "/" + name, std::ios::binary).write(reinterpret_cast<char*>(png.data()), long(png.size()));
+}
+
+static void onFlip(int b) {
+    usleep(700);
+    if (g_submitted == 550) shot(b, "ps4-1-browse.png");
+    if (g_submitted == 1450) shot(b, "ps4-2-edit.png");
+    if (g_submitted == 2050) shot(b, "ps4-3-preview.png");
+    if (g_submitted < 3000) return;
+    shot(b, "ps4-4-done.png");
+    CHECK(!g_splash && g_prios >= 2);
+    for (int size : {64, 128, 260, 440}) {
+        std::vector<uint8_t> dds;
+        Image im;
+        CHECK(readFile(kRoot + "/profile/0x10000001/avatar" + std::to_string(size) + ".dds", dds, 1 << 20) && decodeDds(dds, im) && im.w == size);
+    }
+    printf("ps4: %d checks, %d failed\n", g_checks, g_failed);
+    fflush(stdout);
+    _exit(g_failed ? 1 : 0);  // the app never ends by itself
+}
+
+// Many threads allocating at once, small and large.
+static void* churn(void* seed) {
+    unsigned r = unsigned(reinterpret_cast<uintptr_t>(seed));
+    struct Block { uint8_t* p; size_t n; uint8_t mark; } held[24] = {};
+    for (int i = 0; i < 4000; i++) {
+        Block& b = held[rand_r(&r) % 24];
+        size_t n = rand_r(&r) % 40 ? size_t(rand_r(&r) % 5000 + 1) : size_t(rand_r(&r) % 3000000 + 900000);
+        auto intact = [&](size_t upto) { return b.p[0] == b.mark && b.p[upto / 2] == b.mark && b.p[upto - 1] == b.mark; };
+        if (b.p && rand_r(&r) % 3 == 0) {
+            auto* q = static_cast<uint8_t*>(realloc(b.p, n));
+            b.p = q;
+            CHECK(q && intact(std::min(n, b.n)));
+        } else {
+            if (b.p) { if (!intact(b.n)) CHECK(!"block changed"); free(b.p); }
+            b.p = static_cast<uint8_t*>(i & 1 ? malloc(n) : calloc(1, n));
+            if (!(i & 1) && (b.p[0] || b.p[n - 1])) CHECK(!"calloc is zeroed");
+        }
+        b.n = n;
+        b.mark = uint8_t(i);
+        memset(b.p, b.mark, n);
+    }
+    for (Block& b : held) free(b.p);
+    return nullptr;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3) return 2;
+    g_shots = argv[2];
+    {
+        int64_t before = g_direct;
+        pthread_t t[6];
+        for (uintptr_t i = 0; i < 6; i++) pthread_create(&t[i], nullptr, churn, reinterpret_cast<void*>(i + 1));
+        for (pthread_t x : t) pthread_join(x, nullptr);
+        CHECK(g_directCalls > 100);
+        CHECK(g_direct == before);  // everything was given back
+        volatile size_t huge = size_t(1) << 60;  // volatile: or the compiler skips the call
+        void* volatile none = malloc(huge);
+        CHECK(none == nullptr);
+    }
+    {  // Whatever changed between frames, the shown buffer matches the canvas.
+        Pool pool(3);
+        Video v;
+        CHECK(v.open());
+        std::vector<Pixel> canvas(size_t(kScreenW) * kScreenH, 0xFF102030);
+        unsigned r = 4;
+        for (int i = 0; i < 60; i++) {
+            std::vector<int> changed;
+            for (int k = i ? int(rand_r(&r) % 6) : 0; k > 0; k--) {
+                int t = int(rand_r(&r)) % (Renderer::kCols * Renderer::kRows);
+                Rect q = Renderer::tileRect(t);
+                for (int y = q.y; y < q.bottom(); y++) for (int x = q.x; x < q.right(); x++) canvas[size_t(y) * kScreenW + size_t(x)] = rand_r(&r);
+                changed.push_back(t);
+            }
+            v.show(canvas.data(), changed, pool);
+            CHECK(!memcmp(g_buffers[g_lastBuffer], canvas.data(), canvas.size() * 4));
+        }
+    }
+    // The menu files don't exist here: the report has to say so.
+    makeFolders(kRoot + "/avatars");
+    CHECK(writeMenuReport(kRoot + "/avatars/menu-report.txt").find("could not be read") != std::string::npos);
+    std::vector<uint8_t> text;
+    CHECK(readFile(kRoot + "/avatars/menu-report.txt", text, 1 << 20));
+    CHECK(std::string(text.begin(), text.end()).find("14.020.001") != std::string::npos);
+
+    makeFolders(kRoot + "/home/10000001");
+    makeFolders(kRoot + "/profile/0x10000001");
+    std::ofstream(kRoot + "/home/10000001/username.dat") << "RiverStone";
+    std::ifstream in(std::string(argv[1]), std::ios::binary);
+    std::ofstream(kRoot + "/avatars/picture.jpg", std::ios::binary) << in.rdbuf();
+    g_submitted = g_shown = 0;
+    g_lastBuffer = -1;
+    g_running = true;
+    return ps4_main();
+}
