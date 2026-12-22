@@ -30,6 +30,7 @@ struct Services {
     StorePaths store;
     bool access = true;         // profile folders can be reached
     uint32_t user = 0;          // who started the app
+    double (*millis)() = nullptr;             // a steady clock
     std::function<std::string()> address;     // this console's IP address, or empty
     std::function<std::string()> menuReport;  // writes the report; returns a sentence about it
 };
@@ -83,6 +84,7 @@ private:
     void focusChanged();
     void openPicture(const Entry& e);
     void say(const std::string& s);
+    void askAddress();
     void show(Screen s);
 
     // Pictures

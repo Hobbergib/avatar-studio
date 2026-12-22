@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include "../core/decode.h"
 #include "draw.h"
 
 #pragma clang diagnostic push
@@ -15,9 +16,32 @@ extern "C" const unsigned char font_title[], font_text[], font_bold[];
 namespace av {
 
 struct Fonts::Impl {
-    stbtt_fontinfo face[4];
-    bool has[4] = {};
-    std::vector<uint8_t> fallback;
+    static constexpr int kOwn = 3, kMost = 8;
+    stbtt_fontinfo face[kMost];
+    std::vector<std::string> paths;  // of fallbacks not read yet
+    std::vector<std::vector<uint8_t>> files;
+    int count = kOwn;
+
+    bool readNext() {
+        if (paths.empty() || count == kMost) return false;
+        std::vector<uint8_t> data;
+        if (readFile(paths[0], data, 40u << 20) && data.size() > 1024) {
+            int off = stbtt_GetFontOffsetForIndex(data.data(), 0);
+            if (off >= 0 && stbtt_InitFont(&face[count], data.data(), off)) {
+                files.push_back(std::move(data));  // moving keeps the bytes in place
+                count++;
+            }
+        }
+        paths.erase(paths.begin());
+        return true;
+    }
+    // Which fallback has this character? Changes f and g if one does.
+    void findElsewhere(int cp, int& f, int& g) {
+        for (int i = kOwn;; i++) {
+            while (i >= count) if (!readNext()) return;
+            if (int alt = stbtt_FindGlyphIndex(&face[i], cp)) { f = i; g = alt; return; }
+        }
+    }
     std::unordered_map<uint64_t, std::unique_ptr<Glyph>> glyphs;
     std::unordered_map<std::string, std::shared_ptr<Run>> runs;
     uint64_t frame = 0, nextId = 1;
@@ -58,16 +82,11 @@ static int nextChar(const std::string& s, size_t& i) {
 
 Fonts::Fonts() : d_(new Impl) {
     const unsigned char* f[] = {font_title, font_text, font_bold};
-    for (int i = 0; i < 3; i++) d_->has[i] = stbtt_InitFont(&d_->face[i], f[i], 0) != 0;
+    for (int i = 0; i < Impl::kOwn; i++) stbtt_InitFont(&d_->face[i], f[i], 0);
 }
 Fonts::~Fonts() = default;
 
-void Fonts::setFallback(std::vector<uint8_t> file) {
-    d_->fallback = std::move(file);
-    if (d_->fallback.size() < 1024) return;
-    int off = stbtt_GetFontOffsetForIndex(d_->fallback.data(), 0);
-    d_->has[3] = off >= 0 && stbtt_InitFont(&d_->face[3], d_->fallback.data(), off) != 0;
-}
+void Fonts::setFallbacks(std::vector<std::string> paths) { d_->paths = std::move(paths); }
 
 std::shared_ptr<const Run> Fonts::layout(Face face, int size, const std::string& s) {
     std::string key = s;
@@ -85,10 +104,7 @@ std::shared_ptr<const Run> Fonts::layout(Face face, int size, const std::string&
             int cp = nextChar(s, i);
             if (cp < 32) cp = ' ';
             int f = int(face), g = stbtt_FindGlyphIndex(&d_->face[f], cp);
-            if (!g && d_->has[3]) {
-                int alt = stbtt_FindGlyphIndex(&d_->face[3], cp);
-                if (alt) { f = 3; g = alt; }
-            }
+            if (!g) d_->findElsewhere(cp, f, g);
             float scale = stbtt_ScaleForPixelHeight(&d_->face[f], float(size) * 1.2f);
             if (prevFace == f && prev) x += scale * float(stbtt_GetGlyphKernAdvance(&d_->face[f], prev, g));
             const Glyph* gl = d_->glyph(f, size, g, scale);

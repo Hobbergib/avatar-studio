@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <ctime>
 #include "layout.h"
 
 namespace av {
@@ -24,7 +23,7 @@ App::App(Services s, Fonts& fonts, Pool& pool)
     if (!svc_.access) { screen_ = Screen::NoAccess; return; }
     makeFolders(svc_.places.inbox);
     gotProfiles(store_.profiles(), svc_.user);
-    if (svc_.address) address_ = svc_.address();
+    askAddress();
     go(Source::Inbox, "");
 }
 
@@ -81,7 +80,7 @@ void App::tick(float dt, const Pad& pad) {
         sinceList_ += dt;
         sinceAddress_ += dt;
         if (sinceList_ > 1.0f && !listing_) refresh();
-        if (sinceAddress_ > 5 && svc_.address) { address_ = svc_.address(); sinceAddress_ = 0; }
+        if (sinceAddress_ > 5) askAddress();
         if (focusAge_ > 0.09f) askPortrait();
     }
     if (screen_ == Screen::Edit) renderView();
@@ -96,6 +95,13 @@ void App::tick(float dt, const Pad& pad) {
         std::sort(age.begin(), age.end());
         for (size_t i = 0; i < age.size() / 3; i++) thumbs_.erase(age[i].second);
     }
+}
+
+void App::askAddress() {
+    sinceAddress_ = 0;
+    if (!svc_.address) return;
+    auto got = std::make_shared<std::string>();
+    jobs_.post(true, [=] { *got = svc_.address(); }, [=] { address_ = *got; });
 }
 
 // ---- Browsing --------------------------------------------------------------
@@ -414,12 +420,6 @@ void App::editInput(uint32_t press, const Pad& pad, float dt) {
     if (press & kCross) preparePreview();
 }
 
-static float nowMs() {
-    timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return float(double(t.tv_sec % 100000) * 1e3 + double(t.tv_nsec) / 1e6);
-}
-
 void App::renderView() {
     const bool moved = viewStale_ || viewOf_ != edit_;
     if (!picture_ || (!moved && !viewDraft_)) return;
@@ -432,7 +432,7 @@ void App::renderView() {
     v->opaque = true;
     viewDraft_ = moved && !viewStale_ && fullCost_ > draftAbove;
     constexpr int kBands = 19, kHalf = kView / 2;
-    const float start = nowMs();
+    const double start = svc_.millis();
     if (viewDraft_) {
         half_.resize(size_t(kHalf) * kHalf);
         pool_.run(kBands, [&](int i) {
@@ -449,7 +449,7 @@ void App::renderView() {
         pool_.run(kBands, [&](int i) {
             renderEditing(*picture_, edit_, kView, kView * i / kBands, kView * (i + 1) / kBands, v->px.data());
         });
-        fullCost_ = nowMs() - start;
+        fullCost_ = float(svc_.millis() - start);
     }
     v->touch();
     view_ = v;

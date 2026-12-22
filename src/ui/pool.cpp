@@ -1,6 +1,18 @@
 #include "pool.h"
 
+#ifdef AV_PS4
+extern "C" int scePthreadSetprio(pthread_t, int);
+#endif
+
 namespace av {
+
+// The PS4 never interrupts a thread for another of the same rank, so slow
+// work has to rank below drawing or it would hold up frames.
+static void rankBelowDrawing() {
+#ifdef AV_PS4
+    scePthreadSetprio(pthread_self(), 760);  // 700 is normal, 767 lowest
+#endif
+}
 
 bool startThread(pthread_t* t, void* (*fn)(void*), void* arg) {
     pthread_attr_t a;
@@ -80,6 +92,7 @@ Jobs::~Jobs() {
     pthread_cond_destroy(&some_);
 }
 void* Jobs::entry(void* p) {
+    rankBelowDrawing();
     Jobs* s = static_cast<Jobs*>(p);
     for (;;) {
         Job j;

@@ -24,3 +24,16 @@ if [ "${1:-}" != "--no-toolchain" ] && [ ! -d toolchain ]; then
   mv "$tmp/OpenOrbis/PS4Toolchain" toolchain
   rm -rf "$tmp"
 fi
+
+# The package tool needs OpenSSL 1.1, which newer systems no longer include.
+# This copy is used only by that tool.
+if [ "${1:-}" != "--no-toolchain" ] && [ "$(uname -s)" = Linux ] && [ ! -d third_party/openssl11 ]; then
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "$tmp/ssl.deb" \
+    https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
+  echo "7cf39d70a639017d1dd7c8d36daa2258063608688e449fddf40ffdd46f992a78  $tmp/ssl.deb" | sha256sum -c --quiet
+  dpkg-deb -x "$tmp/ssl.deb" "$tmp/x"
+  mkdir -p third_party/openssl11
+  cp "$tmp"/x/usr/lib/x86_64-linux-gnu/lib{ssl,crypto}.so.1.1 third_party/openssl11/
+  rm -rf "$tmp"
+fi

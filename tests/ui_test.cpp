@@ -82,6 +82,7 @@ int main(int argc, char** argv) {
     s.places = {root + "/data/avatars", root + "/mnt/usb", root + "/mnt", root + "/data", root + "/shots"};
     s.store = {root + "/profile", root + "/home", root + "/data/avatars/backup"};
     s.user = 0x10000002;
+    s.millis = nowMs;
     s.address = [] { return std::string("192.168.1.20"); };
     s.menuReport = [] { return std::string("Saved to /data/avatars/menu-report.txt."); };
     for (const char* d : {"/data/avatars", "/mnt/usb0", "/mnt/usb1", "/shots", "/profile/0x10000001", "/profile/0x10000002", "/home/10000001", "/home/10000002", "/home/10000003"}) makeFolders(root + d);
@@ -91,6 +92,15 @@ int main(int argc, char** argv) {
 
     Rig r;
     r.shots = argv[3];
+    // Names in other alphabets come from the console's fonts, when present.
+    const char* other = "/usr/share/fonts/truetype/freefont/FreeSans.ttf";
+    if (access(other, R_OK) == 0) {
+        auto shape = [&](Fonts& f, const char* s) { return f.layout(Face::Text, 30, s)->items[0].g->a; };
+        Fonts plain;
+        CHECK(shape(plain, "\xD0\x96") == shape(plain, "\xD0\x94"));  // both are the missing-character box
+        r.fonts.setFallbacks({"/no/such/font.ttf", samples + "/photo.jpg", other});
+        CHECK(shape(r.fonts, "\xD0\x96") != shape(r.fonts, "\xD0\x94"));
+    }
     r.app.reset(new App(s, r.fonts, r.pool));
     using Screen = App::Screen;
     using Sheet = App::Sheet;

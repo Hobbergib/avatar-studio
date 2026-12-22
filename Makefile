@@ -48,7 +48,7 @@ LIBS_H := $(call obj,$(HOST),$(JPEG) $(WEBP))
 $(HOST)/core_test: $(call obj,$(HOST),$(CORE) tests/core_test.cpp) $(LIBS_H)
 	@$(HCXX) $^ -o $@ -lpthread -lm
 
-SUITES := decoding editing textures storing listing
+SUITES := decoding editing textures storing listing naming
 .PHONY: $(addprefix test-,$(SUITES))
 $(BUILD)/samples/.done: tests/make_samples.py
 	python3 tests/make_samples.py $(BUILD)/samples && touch $@
@@ -66,7 +66,87 @@ test-ui: $(HOST)/ui_test $(BUILD)/samples/.done
 .PHONY: test-ui
 test: $(addprefix test-,$(SUITES)) test-ui
 
+# ---- PS4 -------------------------------------------------------------------
+
+TITLE      := Avatar Studio
+VERSION    := 1.00
+TITLE_ID   := AVST00001
+CONTENT_ID := IV0000-$(TITLE_ID)_00-AVATARSTUDIO0000
+
+OO    := $(abspath toolchain)
+export OO_PS4_TOOLCHAIN := $(OO)
+export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT := 1
+OOBIN := $(OO)/bin/$(if $(filter Darwin,$(shell uname -s)),macos,linux)
+# EMU=1 builds for an emulator: no GoldHEN, and all folders under one test folder.
+EMU   ?=
+PS4   := $(BUILD)/ps4$(if $(EMU),-emu)
+ROOT  := $(PS4)/pkg
+PKG   := $(BUILD)/avatar-studio$(if $(EMU),-emu).pkg
+
+JBC      := $(addprefix $(TP)/libjbc/,jailbreak.c kernelrw.c utils.c)
+PS4_SRC  := $(CORE) $(UI) $(wildcard src/ps4/*.cpp) src/ui/assets.S $(JPEG) $(WEBP) $(JBC)
+PS4_ARCH := --target=x86_64-pc-freebsd12-elf -march=btver2 -fPIC -funwind-tables -isysroot $(OO) \
+            -isystem $(OO)/include -D_GNU_SOURCE -DAV_PS4 $(if $(EMU),-DAV_TEST_FOLDER='"/data/avatar-test"')
+PS4_CC   := clang $(PS4_ARCH) $(INC) $(CSTD)
+PS4_CXX  := clang++ --target=x86_64-pc-freebsd12-elf -nostdinc++ -isystem $(OO)/include/c++/v1 $(PS4_ARCH) $(INC) -I$(TP)/libjbc $(CXXSTD)
+PS4_LIBS := -lc -lkernel -lc++ -lSceVideoOut -lScePad -lSceUserService -lSceSystemService -lSceSysmodule -lSceNet -lSceNetCtl
+
+$(PS4)/%.c.o: %.c $(BUILD)/gen/jconfig.h
+	@mkdir -p $(@D)
+	@$(PS4_CC) -c $< -o $@
+$(PS4)/%.cpp.o: %.cpp $(BUILD)/gen/jconfig.h
+	@mkdir -p $(@D)
+	@$(PS4_CXX) -MMD -MP -c $< -o $@
+$(PS4)/%.S.o: %.S $(wildcard assets/*)
+	@mkdir -p $(@D)
+	@clang --target=x86_64-pc-freebsd12-elf -c $< -o $@
+
+$(PS4)/avatar.elf: $(call obj,$(PS4),$(PS4_SRC))
+	@ld.lld -m elf_x86_64 -pie --script $(OO)/link.x --eh-frame-hdr --wrap=malloc --wrap=calloc --wrap=realloc --wrap=free \
+	  -Map=$(PS4)/avatar.map -L$(OO)/lib $^ $(PS4_LIBS) $(OO)/lib/crt1.o -o $@
+
+$(ROOT)/eboot.bin: $(PS4)/avatar.elf
+	@mkdir -p $(@D)
+	$(OOBIN)/create-fself -in=$< -out=$(PS4)/avatar.oelf --eboot $@ --paid 0x3800000000000011 --authinfo $(AUTHINFO)
+AUTHINFO := 000000000000000000000000001C004000FF000000000080000000000000000000000000000000000000008000400040000000000000008000000000000000080040FFFF000000F000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+
+$(HOST)/art: $(call obj,$(HOST),$(CORE) $(UI) src/ui/assets.S tools/art.cpp) $(LIBS_H)
+	@$(HCXX) $^ -o $@ -lpthread -lm
+$(ROOT)/sce_sys/icon0.png: $(HOST)/art
+	@mkdir -p $(@D)
+	$(HOST)/art $(@D)
+
+PKGTOOL := LD_LIBRARY_PATH=$(abspath $(TP)/openssl11) $(OOBIN)/PkgTool.Core
+SFO = @$(PKGTOOL) >/dev/null sfo_setentry $@
+$(ROOT)/sce_sys/param.sfo: Makefile
+	@mkdir -p $(@D) && rm -f $@
+	@$(PKGTOOL) sfo_new $@
+	$(SFO) APP_TYPE --type Integer --maxsize 4 --value 1
+	$(SFO) APP_VER --type Utf8 --maxsize 8 --value '$(VERSION)'
+	$(SFO) ATTRIBUTE --type Integer --maxsize 4 --value 32
+	$(SFO) CATEGORY --type Utf8 --maxsize 4 --value 'gde'
+	$(SFO) CONTENT_ID --type Utf8 --maxsize 48 --value '$(CONTENT_ID)'
+	$(SFO) DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+	$(SFO) SYSTEM_VER --type Integer --maxsize 4 --value 0
+	$(SFO) TITLE --type Utf8 --maxsize 128 --value '$(TITLE)'
+	$(SFO) TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
+	$(SFO) VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
+
+PKG_FILES := eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png sce_sys/pic1.png \
+             sce_module/libc.prx sce_module/libSceFios2.prx
+pkg: $(PKG)
+$(PKG): $(ROOT)/eboot.bin $(ROOT)/sce_sys/param.sfo $(ROOT)/sce_sys/icon0.png
+	@mkdir -p $(ROOT)/sce_module $(ROOT)/sce_sys/about
+	@cp $(OO)/src/modules/libc.prx $(OO)/src/modules/libSceFios2.prx $(ROOT)/sce_module/
+	@cp $(OO)/src/modules/right.sprx $(ROOT)/sce_sys/about/
+	cd $(ROOT) && $(OOBIN)/create-gp4 -out pkg.gp4 --content-id=$(CONTENT_ID) --files "$(PKG_FILES)"
+	cd $(ROOT) && $(PKGTOOL) pkg_build pkg.gp4 .
+	mv $(ROOT)/$(CONTENT_ID).pkg $@
+	@ls -l $@
+
 clean:
 	rm -rf $(BUILD)
 
--include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
+
+
+-include $(shell find $(BUILD) -name "*.d" 2>/dev/null)

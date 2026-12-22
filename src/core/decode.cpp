@@ -1,5 +1,9 @@
 #include "decode.h"
 
+#include <cerrno>
+#include <fcntl.h>
+#include <pthread.h>
+#include <unistd.h>
 #include <algorithm>
 #include <csetjmp>
 #include <cstdio>
@@ -35,6 +39,15 @@ namespace {
 constexpr size_t kMaxFile = 96u << 20;
 constexpr int64_t kMaxPixels = 40'000'000;       // formats decoded at full size
 constexpr int64_t kMaxJpegPixels = 250'000'000;  // decoded reduced
+constexpr int64_t kMaxProgressivePixels = 64'000'000;
+
+// Very large pictures are decoded one at a time to keep memory in check.
+pthread_mutex_t g_oneLarge = PTHREAD_MUTEX_INITIALIZER;
+struct OneLarge {
+    explicit OneLarge(int64_t pixels) : held(pixels > 8'000'000) { if (held) pthread_mutex_lock(&g_oneLarge); }
+    ~OneLarge() { if (held) pthread_mutex_unlock(&g_oneLarge); }
+    bool held;
+};
 
 int be16(const uint8_t* p) { return (p[0] << 8) | p[1]; }
 
@@ -137,7 +150,9 @@ bool jpegRun(JpegRun* r, const uint8_t* data, size_t size) {
     jpeg_create_decompress(&r->c);
     jpeg_mem_src(&r->c, data, static_cast<unsigned long>(size));
     jpeg_read_header(&r->c, TRUE);
-    if (int64_t(r->c.image_width) * r->c.image_height > kMaxJpegPixels) {
+    // Progressive files need the whole picture in memory at once.
+    const int64_t most = r->c.progressive_mode ? kMaxProgressivePixels : kMaxJpegPixels;
+    if (int64_t(r->c.image_width) * r->c.image_height > most) {
         r->tooLarge = true;
         jpeg_destroy_decompress(&r->c);
         return false;
@@ -261,6 +276,7 @@ DecodeError decodeStb(const uint8_t* data, size_t size, Image& out) {
     int w = 0, h = 0, n = 0;
     if (!stbi_info_from_memory(data, int(size), &w, &h, &n)) return DecodeError::Damaged;
     if (int64_t(w) * h > kMaxPixels) return DecodeError::TooLarge;
+    OneLarge turn(int64_t(w) * h);
     uint8_t* p = stbi_load_from_memory(data, int(size), &w, &h, &n, 4);
     if (!p) {
         const char* why = stbi_failure_reason();
@@ -293,15 +309,20 @@ DecodeError decodeMemory(const uint8_t* d, size_t n, int maxSide, Image& out) {
 }
 
 bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t maxBytes) {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) return false;
+    // Plain calls: the PS4 toolchain's fopen isn't safe on several threads.
+    int f = open(path.c_str(), O_RDONLY);
+    if (f < 0) return false;
     struct stat st;
-    bool ok = fstat(fileno(f), &st) == 0 && S_ISREG(st.st_mode) && uint64_t(st.st_size) <= maxBytes;
+    bool ok = fstat(f, &st) == 0 && S_ISREG(st.st_mode) && uint64_t(st.st_size) <= maxBytes;
     if (ok) {
         out.resize(size_t(st.st_size));
-        ok = fread(out.data(), 1, out.size(), f) == out.size();
+        for (size_t at = 0; ok && at < out.size();) {
+            ssize_t n = read(f, out.data() + at, std::min<size_t>(out.size() - at, 1 << 20));
+            if (n > 0) at += size_t(n);
+            else ok = n < 0 && errno == EINTR;
+        }
     }
-    fclose(f);
+    close(f);
     return ok;
 }
 

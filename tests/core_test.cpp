@@ -11,6 +11,7 @@
 #include "../src/core/decode.h"
 #include "../src/core/edit.h"
 #include "../src/core/files.h"
+#include "../src/core/menu_names.h"
 #include "../src/core/store.h"
 #include "check.h"
 
@@ -321,6 +322,36 @@ static void listing() {
     CHECK(!l.list(Source::Inbox, "").entries.at(1).arriving);  // came to rest
 }
 
+// The PS4 menus can't be tested here, but the toolchain's own .NET program can.
+static void naming() {
+    std::ifstream f("toolchain/bin/linux/PkgTool.Core", std::ios::binary);
+    std::string all((std::istreambuf_iterator<char>(f)), {});
+    size_t at = all.find("PkgWriter");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    size_t from = at > (1u << 20) ? at - (1u << 20) : 0;
+    std::vector<uint8_t> part(all.begin() + long(from), all.begin() + long(std::min(all.size(), from + (3u << 20))));
+    std::string out;
+    listMenuNames(part.data(), part.size(), {"pkgwriter", "passcode"}, out);
+    std::ofstream(T + "/names.txt") << out;
+    CHECK(out.find("  LibOrbisPkg.PKG.PkgWriter\n") != std::string::npos);
+    CHECK(out.find("    .ctor(1)\n") != std::string::npos);
+    CHECK(out.find("Text in this code") != std::string::npos);
+    // Damage anywhere must be harmless.
+    srand(5);
+    size_t code = 0;
+    while (memcmp(part.data() + code, "BSJB", 4)) code++;
+    std::vector<uint8_t> small(part.begin() + long(code), part.begin() + long(std::min(part.size(), code + (300u << 10))));
+    for (int i = 0; i < 300; i++) {
+        std::vector<uint8_t> bad(small.begin(), small.begin() + 64 + rand() % long(small.size() - 64));
+        for (int k = 0; k < 40; k++) bad[size_t(rand()) % std::min<size_t>(bad.size(), k & 1 ? 400 : bad.size())] = uint8_t(rand());
+        memcpy(bad.data(), "BSJB", 4);
+        std::string o;
+        listMenuNames(bad.data(), bad.size(), {"pkg"}, o);
+        CHECK(o.size() < (3u << 20));
+    }
+}
+
 int main(int argc, char** argv) {  // samples, scratch, suite
     if (argc < 4) return 2;
     S = argv[1];
@@ -331,6 +362,7 @@ int main(int argc, char** argv) {  // samples, scratch, suite
     else if (suite == "textures") textures();
     else if (suite == "storing") storing();
     else if (suite == "listing") listing();
+    else if (suite == "naming") naming();
     else return 2;
     printf("%s: %d checks, %d failed\n", argv[3], g_checks, g_failed);
     return g_failed ? 1 : 0;

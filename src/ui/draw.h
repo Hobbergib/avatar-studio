@@ -38,8 +38,9 @@ class Fonts {
 public:
     Fonts();
     ~Fonts();
-    // Used for characters our fonts lack (Japanese, Chinese, Korean...).
-    void setFallback(std::vector<uint8_t> file);
+    // Font files for characters ours lack (Cyrillic, Japanese, Korean...).
+    // Each is read the first time it is needed; missing files are skipped.
+    void setFallbacks(std::vector<std::string> paths);
     std::shared_ptr<const Run> layout(Face f, int size, const std::string& utf8);
     int width(Face f, int size, const std::string& s) { return layout(f, size, s)->width; }
     std::string ellipsize(Face f, int size, const std::string& s, int maxWidth);
