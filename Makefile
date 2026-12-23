@@ -113,7 +113,7 @@ test: $(addprefix test-,$(SUITES)) test-layers test-search test-cutout test-web 
 # ---- PS4 -------------------------------------------------------------------
 
 TITLE      := Avatar Studio
-VERSION    := 1.08
+VERSION    := 1.00
 TITLE_ID   := AVST00001
 CONTENT_ID := IV0000-$(TITLE_ID)_00-AVATARSTUDIO0000
 

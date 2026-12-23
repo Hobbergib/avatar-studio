@@ -8,8 +8,8 @@ Change your PS4 profile picture on the console itself, with any picture you like
 
 ## Install
 
-1. Download the zip from the [latest release](https://github.com/Hobbergib/avatar-studio/releases/latest) and unzip it.
-2. Copy `avatar-studio.pkg` to the top folder of a USB drive (exFAT or FAT32) and plug it into the PS4.
+1. Download `avatar-studio.pkg` from the [latest release](https://github.com/Hobbergib/avatar-studio/releases/latest).
+2. Copy it to the top folder of a USB drive (exFAT or FAT32) and plug the drive into the PS4.
 3. Load GoldHEN.
 4. Open Settings, Debug Settings, Game, Package Installer, and choose the file.
 5. Open Avatar Studio from the home screen.
@@ -41,7 +41,7 @@ In the editor, the left stick moves the picture, the right stick zooms, and the 
 - If the old picture still shows, sign out of the profile and back in, or restart the PS4.
 - To go back, press OPTIONS on the first screen, then Restore original avatar. The app saves it in `/data/avatars/backup` before the first change.
 - Many pictures on Wallhaven belong to someone. That's fine for your own profile, but check before you publish them elsewhere.
-- Version 1.07 switched a PS4 off once, on entering a folder of screenshots. The cause isn't proven, but 1.08 [handles such folders far more gently](docs/design.md#the-crash-in-a-folder-of-screenshots).
+- A test version switched a PS4 off once, on entering a folder of screenshots. The cause isn't proven, but the app now [handles such folders far more gently](docs/design.md#the-crash-in-a-folder-of-screenshots).
 
 ## Build
 

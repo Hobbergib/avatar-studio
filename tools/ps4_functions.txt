@@ -1,5 +1,5 @@
-# System functions that a PS4 is known to have. Those of version 1.06 ran on a
-# real one; the others were looked up in the library that the app asks for them.
+# System functions that a PS4 is known to have. Those of test version 1.06 ran on
+# a real one; the others were looked up in the library that the app asks for them.
 __error
 _exit
 _fcntl

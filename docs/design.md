@@ -27,7 +27,7 @@
 | Where it runs | A native app | A web page served by the PS4 (nothing on the TV), a GoldHEN plugin (not suited to a full app) |
 | Search | Wallhaven, which needs no key | Google (its service for apps takes no new customers, and reading its pages isn't allowed), PSN avatar sites (didn't work properly) |
 | Removing backgrounds | A small network on the console | An online service (needs a key, uploads the picture), cutting by colour (poor on photos) |
-| Secure connections | Mbed TLS inside the app | The PS4's own web library (one more system library; a missing one stopped version 1.04) |
+| Secure connections | Mbed TLS inside the app | The PS4's own web library (one more system library; a missing one stopped a test version) |
 | Making pictures smaller | Exact averages, worked out while drawing | Ready-made smaller copies (looked rough) |
 
 ## The avatar files
@@ -40,9 +40,9 @@ From PS4 Profile Studio. The folder is `/system_data/priv/cache/profile/0x<user>
 
 ## The crash in a folder of screenshots
 
-Version 1.07 switched a PS4 off once, on entering a folder of screenshots. A console that switches itself off has crashed in its system, not in the app. The cause isn't proven.
+Test version 1.07 switched a PS4 off once, on entering a folder of screenshots. A console that switches itself off has crashed in its system, not in the app. The cause isn't proven.
 
-For one folder of 90 screenshots, 1.07 took memory from the system 285 times and gave it back as often, read the folder 26 times and asked 2,433 questions about files. Other homebrew does little of this. Version 1.08 takes its memory once (`src/ps4/heap.cpp`), reads such a folder once and opens each picture once. `tests/ps4_test.cpp` counts all of this and fails if it goes up.
+For one folder of 90 screenshots, it took memory from the system 285 times and gave it back as often, read the folder 26 times and asked 2,433 questions about files. Other homebrew does little of this. The release takes its memory once (`src/ps4/heap.cpp`), reads such a folder once and opens each picture once. `tests/ps4_test.cpp` counts all of this and fails if it goes up.
 
 ## Opening it from Change avatar
 
@@ -54,7 +54,7 @@ OPTIONS, then Save menu report, looks them up. It writes `/data/avatars/menu-rep
 
 - **On a computer:** every image format, damaged files, the avatar files (read back by a second program), interrupted and failed writes, every screen and every change between screens, layers, pens, the background remover (compared with the official program for the same network), secure connections (wrong names, wrong dates, unknown certificates, garbled answers, lost and stalled connections), and the PS4 program against stand-ins for the system calls. All but the last also ran with memory checks, and the whole-app tests with a check for races between threads.
 - **In the shadPS4 emulator:** opening, a folder of 244 large screenshots, deleting, searching Wallhaven for real, editing, setting an avatar and restoring the original. The emulator is more forgiving than a console, so `tools/check_programs.py` checks what it can't.
-- **On a real PS4,** 14.02 with GoldHEN: version 1.08 runs. Whether the crash above is gone, and what the menu report finds, isn't confirmed.
+- **On a real PS4,** 14.02 with GoldHEN: the app runs. That was test version 1.08, and the first release, 1.0, differs from it only in its number. Whether the crash above is gone, and what the menu report finds, isn't confirmed.
 
 ## Folders
 

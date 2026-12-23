@@ -337,7 +337,7 @@ static void storing() {
     CHECK(rename((r + "/backup/0x10000000").c_str(), (r + "/backup/0x10000000.old").c_str()) == 0);
     CHECK(st.apply(ps[0], m, Edit()) == StoreError::None && st.restore(ps[0]) == StoreError::None);
     for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
-    // Versions up to 1.05 noted only avatar440.dds, in 8 or 16 bytes.
+    // Test versions up to 1.05 noted only avatar440.dds, in 8 or 16 bytes.
     CHECK(st.apply(ps[0], m, e) == StoreError::None);
     uint64_t h = 1469598103934665603ull;
     for (char c : get(dir + "/avatar440.dds")) h = (h ^ uint8_t(c)) * 1099511628211ull;

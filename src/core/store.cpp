@@ -198,7 +198,7 @@ bool Store::look(const Profile& p, Look& l) const {
             if (!memcmp(l.marks.data() + i, &want, 8)) return true;
         return false;
     };
-    // Versions up to 1.05 noted only avatar440.dds, so there it speaks for all.
+    // Test versions up to 1.05 noted only avatar440.dds, so there it speaks for all.
     const bool old = !l.marks.empty() && l.marks.size() <= 16;
     bool oldOurs = old;
     for (size_t i = 0; i < std::size(kNames); i++) {
