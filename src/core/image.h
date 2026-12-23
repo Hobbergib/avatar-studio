@@ -56,6 +56,8 @@ using ImagePtr = std::shared_ptr<const Image>;
 Image halve(const Image& src);
 // High quality resize to exactly w x h.
 Image resize(const Image& src, int w, int h);
+// Rows [from, to) of a square picture at twice its size, without steps.
+void enlarge(const Pixel* src, int side, int from, int to, Pixel* out);
 // Fills a w x h image, cropping whatever sticks out.
 Image coverCrop(const Image& src, int w, int h);
 

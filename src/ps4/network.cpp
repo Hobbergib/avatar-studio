@@ -49,17 +49,16 @@ template <class Call> int moment(Call call) {
 Mutex g_mutex;
 Web* g_web = nullptr;
 
-}  // namespace
-
-std::string consoleAddress() {
+bool onNetwork() {
     OrbisNetCtlInfo info;
     memset(&info, 0, sizeof info);
-    if (sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &info) != 0) return "";
-    return std::string(info.ip_address, strnlen(info.ip_address, sizeof info.ip_address));
+    return sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &info) == 0 && info.ip_address[0];
 }
 
+}  // namespace
+
 int ConsoleSockets::open(const std::string& host, int port, const std::atomic<bool>* stop, std::string& problem) {
-    if (consoleAddress().empty()) { problem = "This PS4 isn't connected to the internet."; return -1; }
+    if (!onNetwork()) { problem = "This PS4 isn't connected to the internet."; return -1; }
     int32_t pool;
     {
         Lock l(mutex_);

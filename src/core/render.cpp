@@ -74,7 +74,19 @@ struct Plane {
     int strength = 256;
     const Tone* tone = nullptr;
 
+    // How much an output pixel takes from each of three neighbours in a row,
+    // when it is up to two of them wide. All of it is 65535.
+    struct Share { int first; uint16_t of[4]; };
+    std::vector<Share> columns;
+    std::vector<uint64_t> mixed;  // 16 bits a channel
+
     static int part(int64_t v) { return int(v >> (kBits - 8)) & 255; }  // after the point, in 256ths
+    static Share share(int64_t centre, int64_t step) {
+        const int64_t wide = std::clamp(std::abs(step), kOne, 2 * kOne), from = centre + kHalf - wide / 2;
+        const int64_t a = std::min(kOne - (from & (kOne - 1)), wide), b = std::min(wide - a, kOne);
+        const auto of = [&](int64_t v) { return uint16_t(v * 65535 / wide); };
+        return {int(from >> kBits), {of(a), of(b), of(wide - a - b), 0}};
+    }
 
     // Where output (x, y) falls, given for three points of an exact map.
     template <class Map> void aim(const Map& at) {
@@ -105,8 +117,11 @@ struct Plane {
         lay(d, v, k);
     }
 
-    void row(int y, int x0, int x1, Pixel* out) const {
+    void row(int y, int x0, int x1, Pixel* out) {
         const int64_t rx = ox + dyx * y, ry = oy + dyy * y;
+        // Shown smaller at an angle, four samples a pixel leave nothing out.
+        const bool soft = img && grow < 0.98f;
+        const int64_t apart = soft ? (std::abs(dxx) + std::abs(dxy)) / 4 : 0;
         // Outside [a, b) there is nothing; inside [c, d) no edge is near.
         const int64_t margin = int64_t(double(kHalf) / grow), rim = kHalf + margin, full = margin - kHalf;
         int a = x0, b = x1;
@@ -114,20 +129,43 @@ struct Plane {
         within(ry, dxy, -rim, (h - 1) * kOne + rim, a, b);
         if (a >= b) return;
         int c = a, d = b;
-        const int64_t in = std::max<int64_t>(0, full - kOne / 128);
+        const int64_t in = std::max<int64_t>(0, full - kOne / 128) + apart;
         within(rx, dxx, in, (w - 1) * kOne - std::max<int64_t>(1, in), c, d);
         within(ry, dxy, in, (h - 1) * kOne - std::max<int64_t>(1, in), c, d);
         if (c >= d) c = d = b;
+        const auto strengthAt = [&](int x) {
+            const auto depth = [](int64_t s, int n) { return float(std::min(s + kHalf, n * kOne - kHalf - s)) / float(kOne); };
+            const float cover = std::clamp(std::min(depth(rx + dxx * x, w), depth(ry + dxy * x, h)) * grow + 0.52f, 0.0f, 1.0f);
+            return int(float(strength) * cover + 0.5f);
+        };
+        if (img && ((!dxy && !dyx) || (!dxx && !dyy))) {
+            average(y, x0, x1, a, b);
+            for (int x = a; x < b; x++) {
+                const Share& s = columns[size_t(x - x0)];
+                const uint64_t* m = mixed.data() + (s.first - firstMixed);
+                const __m128i of = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(s.of));
+                __m128i v = _mm_mulhi_epu16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(m)), _mm_unpacklo_epi64(_mm_shufflelo_epi16(of, 0), _mm_shufflelo_epi16(of, 0x55)));
+                v = _mm_add_epi16(_mm_add_epi16(v, _mm_srli_si128(v, 8)), _mm_mulhi_epu16(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(m + 2)), _mm_shufflelo_epi16(of, 0xAA)));
+                put(out[x - x0], _mm_srli_epi16(_mm_add_epi16(v, _mm_set1_epi16(128)), 8), x >= c && x < d ? strength : strengthAt(x));
+            }
+            return;
+        }
+        const auto sampled = [&](const auto& at, int64_t sx, int64_t sy) {
+            if (!soft) return at(sx, sy);
+            const int64_t ax = (dxx + dyx) / 4, ay = (dxy + dyy) / 4, bx = (dxx - dyx) / 4, by = (dxy - dyy) / 4;
+            const __m128i sum = _mm_add_epi16(_mm_add_epi16(at(sx + ax, sy + ay), at(sx - ax, sy - ay)), _mm_add_epi16(at(sx + bx, sy + by), at(sx - bx, sy - by)));
+            return _mm_srli_epi16(_mm_add_epi16(sum, _mm_set1_epi16(2)), 2);
+        };
         const auto edge = [&](int from, int to) {
             for (int x = from; x < to; x++) {
-                const int64_t sx = rx + dxx * x, sy = ry + dxy * x;
-                const auto depth = [](int64_t s, int n) { return float(std::min(s + kHalf, n * kOne - kHalf - s)) / float(kOne); };
-                const float cover = std::clamp(std::min(depth(sx, w), depth(sy, h)) * grow + 0.52f, 0.0f, 1.0f);
-                if (cover <= 0) continue;
-                const int64_t px = std::clamp<int64_t>(sx, 0, (w - 1) * kOne), py = std::clamp<int64_t>(sy, 0, (h - 1) * kOne);
-                Pixel p[4];
-                four(int(px >> kBits), int(py >> kBits), p);
-                put(out[x - x0], between(p, p + 2, part(px), part(py)), int(float(strength) * cover + 0.5f));
+                const int k = strengthAt(x);
+                if (k <= 0) continue;
+                put(out[x - x0], sampled([&](int64_t sx, int64_t sy) {
+                    const int64_t px = std::clamp<int64_t>(sx, 0, (w - 1) * kOne), py = std::clamp<int64_t>(sy, 0, (h - 1) * kOne);
+                    Pixel p[4];
+                    four(int(px >> kBits), int(py >> kBits), p);
+                    return between(p, p + 2, part(px), part(py));
+                }, rx + dxx * x, ry + dxy * x), k);
             }
         };
         edge(a, c);
@@ -135,8 +173,10 @@ struct Plane {
         if (img) {
             const Pixel* base = img->px.data();
             for (int x = c; x < d; x++, sx += dxx, sy += dxy) {
-                const Pixel* r = base + (sy >> kBits) * w + (sx >> kBits);
-                put(out[x - x0], between(r, r + w, part(sx), part(sy)), strength);
+                put(out[x - x0], sampled([&](int64_t px, int64_t py) {
+                    const Pixel* r = base + (py >> kBits) * w + (px >> kBits);
+                    return between(r, r + w, part(px), part(py));
+                }, sx, sy), strength);
             }
         } else {
             for (int x = c; x < d; x++, sx += dxx, sy += dxy) {
@@ -155,6 +195,45 @@ struct Plane {
             }
         }
         edge(d, b);
+    }
+
+private:
+    int firstMixed = 0;
+
+    // For rows that run along the picture's own rows or columns: mixes the up
+    // to three of those that output row y covers into one, for columns a to b.
+    void average(int y, int x0, int x1, int a, int b) {
+        const bool upright = dxx != 0;
+        const int64_t step = upright ? dxx : dxy, start = upright ? ox : oy;
+        const Share s = share(upright ? oy + dyy * y : ox + dyx * y, upright ? dyy : dyx);
+        if (columns.empty()) for (int x = x0; x < x1; x++) columns.push_back(share(start + step * x, step));
+        const int p = columns[size_t(a - x0)].first, q = columns[size_t(b - 1 - x0)].first, last = std::max(p, q) + 2;
+        firstMixed = std::min(p, q);
+        mixed.resize(size_t(last - firstMixed) + 2);  // the last may be written as one of two
+        const int length = upright ? w : h, lines = upright ? h : w;
+        const ptrdiff_t next = upright ? 1 : w, over = upright ? w : 1;
+        const Pixel* line[3];
+        __m128i part[3];
+        int count = 0;
+        for (int k = 0; k < 3; k++) {
+            if (!s.of[k]) continue;
+            line[count] = img->px.data() + std::clamp(s.first + k, 0, lines - 1) * over;
+            part[count++] = _mm_set1_epi16(short(s.of[k]));
+        }
+        // One pixel, or two side by side.
+        const auto mix = [&](int i, auto load) {
+            __m128i v = _mm_setzero_si128();
+            for (int k = 0; k < count; k++) v = _mm_add_epi16(v, _mm_mulhi_epu16(_mm_unpacklo_epi8(_mm_setzero_si128(), load(line[k] + std::clamp(i, 0, length - 1) * next)), part[k]));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(mixed.data() + (i - firstMixed)), v);
+        };
+        const auto one = [](const Pixel* p) { return _mm_cvtsi32_si128(int(*p)); };
+        const auto two = [](const Pixel* p) { return _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p)); };
+        int i = firstMixed;
+        if (upright) {
+            for (; i < 0 && i <= last; i++) mix(i, one);
+            for (; i + 1 < length && i <= last; i += 2) mix(i, two);
+        }
+        for (; i <= last; i++) mix(i, one);
     }
 };
 
@@ -249,9 +328,9 @@ struct Stack {
     Stack(const Stack&) = delete;
     Stack& operator=(const Stack&) = delete;
 
-    void row(int y, int x0, int x1, Pixel* out) const {
+    void row(int y, int x0, int x1, Pixel* out) {
         std::fill(out, out + (x1 - x0), ground);
-        for (const Plane& p : planes) p.row(y, x0, x1, out);
+        for (Plane& p : planes) p.row(y, x0, x1, out);
     }
 };
 
@@ -280,7 +359,7 @@ inline int mix(int a, int b, int t) { return a + ((b - a) * t + 127) / 255; }
 }  // namespace
 
 void renderEditing(const Mips& m, const Edit& e, int size, const Rect& part, Pixel* out, int stride) {
-    const Stack stack(m, e, size);
+    Stack stack(m, e, size);
     for (int y = part.y; y < part.bottom(); y++, out += stride) {
         stack.row(y, part.x, part.right(), out);
         int a, b;
@@ -346,7 +425,7 @@ std::vector<Image> renderAvatars(const Mips& m, const Edit& e, const std::vector
     for (int s : sizes) most = std::max(most, s);
     const int big = std::max(most * 2, 880);
     Image im(big, big);
-    const Stack stack(m, e, big);
+    Stack stack(m, e, big);
     for (int y = 0; y < big; y++) {
         Pixel* o = im.row(y);
         stack.row(y, 0, big, o);
@@ -372,7 +451,7 @@ Image layerThumb(const Layer& l, int side) {
     q.strength = 100;
     Image im(side, side);
     if (!q.photo && !q.ink) return im;
-    const Plane p = layerPlane(q, side);
+    Plane p = layerPlane(q, side);
     for (int y = 0; y < side; y++) {
         p.row(y, 0, side, im.row(y));
         for (int x = 0; x < side; x++) unmultiply(im.row(y)[x], 255);

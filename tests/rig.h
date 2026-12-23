@@ -84,7 +84,6 @@ inline Services testServices(const std::string& root) {
     s.store = {root + "/profile", root + "/home", root + "/data/avatars/backup"};
     s.user = 0x10000002;
     s.millis = nowMs;
-    s.address = [] { return std::string("192.168.1.20"); };
     s.menuReport = [] { return std::string("Saved to /data/avatars/menu-report.txt."); };
     for (const char* d : {"/data/avatars", "/mnt/usb0", "/mnt/usb1", "/shots", "/profile/0x10000001", "/profile/0x10000002", "/home/10000001", "/home/10000002", "/home/10000003"}) makeFolders(root + d);
     std::ofstream(root + "/home/10000001/username.dat") << "Mika";

@@ -90,16 +90,12 @@ int Words::draw(Frame& f, double now, Face face, int size, int x, int y, const s
     return w;
 }
 
-void HintBar::draw(Frame& f, double now, int x, int y, const std::vector<Hint>& want, bool right) {
+void HintBar::draw(Frame& f, double now, int x, int y, const std::vector<Hint>& want) {
     const float dt = std::clamp(float(now - last_), 0.0f, 0.05f);
     const bool fresh = now - last_ > 1;
     last_ = now;
     const auto width = [&](const Hint& h) { return buttonWidth(f, h.button) + 14 + f.fonts.width(Face::Text, 28, h.label); };
     constexpr int kApart = 44;
-    if (right) {
-        for (const Hint& h : want) x -= width(h) + kApart;
-        x += kApart;
-    }
     for (Item& i : items_) i.wanted = false;
     for (const Hint& h : want) {
         auto it = std::find_if(items_.begin(), items_.end(), [&](const Item& i) { return i.button == h.button && !i.wanted; });

@@ -310,12 +310,16 @@ DecodeError decodeMemory(const uint8_t* d, size_t n, int maxSide, Image& out) {
     return DecodeError::None;
 }
 
-bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t maxBytes) {
+bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t maxBytes, bool* tooLarge) {
     // Plain calls: the PS4 toolchain's fopen isn't safe on several threads.
     int f = open(path.c_str(), O_RDONLY);
     if (f < 0) return false;
     FileInfo st;
-    bool ok = fileInfo(f, st) && S_ISREG(st.st_mode) && uint64_t(st.st_size) <= maxBytes;
+    bool ok = fileInfo(f, st) && S_ISREG(st.st_mode);
+    if (ok && uint64_t(st.st_size) > maxBytes) {
+        ok = false;
+        if (tooLarge) *tooLarge = true;
+    }
     if (ok) {
         out.resize(size_t(st.st_size));
         for (size_t at = 0; ok && at < out.size();) {
@@ -329,22 +333,20 @@ bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t maxByte
 }
 
 DecodeError decodeFile(const std::string& path, int maxSide, Image& out) {
-    FileInfo st;
-    if (!fileInfo(path, st)) return DecodeError::CannotRead;
-    if (uint64_t(st.st_size) > kMaxFile) return DecodeError::TooLarge;
     std::vector<uint8_t> data;
-    if (!readFile(path, data, kMaxFile)) return DecodeError::CannotRead;
+    bool tooLarge = false;
+    if (!readFile(path, data, kMaxFile, &tooLarge)) return tooLarge ? DecodeError::TooLarge : DecodeError::CannotRead;
     return decodeMemory(data.data(), data.size(), maxSide, out);
 }
 
 const char* describe(DecodeError e) {
     switch (e) {
         case DecodeError::None: return "";
-        case DecodeError::CannotRead: return "This file can't be read. Check that the drive is still connected.";
-        case DecodeError::NotAnImage: return "This isn't a picture the app can open. Use JPG, PNG, WebP, BMP or GIF.";
-        case DecodeError::Damaged: return "This picture is damaged or incomplete. Copy it again.";
-        case DecodeError::TooLarge: return "This picture is too large. Save it at a smaller size first.";
-        case DecodeError::OutOfMemory: return "Not enough memory for this picture. Save it at a smaller size first.";
+        case DecodeError::CannotRead: return "This file can't be read.";
+        case DecodeError::NotAnImage: return "This isn't a picture the app can open.";
+        case DecodeError::Damaged: return "This picture is damaged.";
+        case DecodeError::TooLarge: return "This picture is too large.";
+        case DecodeError::OutOfMemory: return "Not enough memory for this picture.";
     }
     return "";
 }

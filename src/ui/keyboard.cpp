@@ -72,12 +72,12 @@ Keyboard::Result Keyboard::input(uint32_t press) {
     return Result::Typing;
 }
 
-void Keyboard::draw(Frame& f, int x, int y, const char* hint) {
+void Keyboard::draw(Frame& f, int x, int y) {
     // What has been typed; the end stays in sight.
     f.fill({x, y, kWidth, 84}, kWell, 14);
     f.pushClip({x + 24, y, kWidth - 48, 84});
     const int w = f.fonts.width(Face::Text, 38, text_), room = kWidth - 64, shift = std::max(0, w - room);
-    if (text_.empty()) f.text(Face::Text, 38, x + 40, y + 56, hint, (kMuted & 0xFFFFFF) | 0x90000000u);
+    if (text_.empty()) f.text(Face::Text, 38, x + 40, y + 56, "Search", (kMuted & 0xFFFFFF) | 0x90000000u);
     else f.text(Face::Text, 38, x + 28 - shift, y + 56, text_, kPaper);
     f.popClip();
     f.setOpacity(0.65f + 0.35f * std::cos(blink_ * 6.2831853f));
@@ -88,10 +88,16 @@ void Keyboard::draw(Frame& f, int x, int y, const char* hint) {
         for (int c = 0; c < (r == 4 ? 3 : 10); c++) {
             const Rect k = keyRect(r, c);
             f.fill({x + k.x, y + k.y, k.w, k.h}, r == 4 && c == kGo ? 0xFF3F6A66 : 0xFF2F4C53, 12);
-            static const char* const wide[] = {"Space", "Delete", "Search"};
-            const std::string s = r == 4 ? wide[c] : std::string(1, kRows[r][c]);
-            const int size = r == 4 ? 28 : 36, tw = f.fonts.width(Face::Text, size, s);
-            f.text(Face::Text, size, x + k.x + (k.w - tw) / 2, y + k.y + (r == 4 ? 48 : 51), s, kPaper);
+            if (r < 4) {
+                const std::string s(1, kRows[r][c]);
+                f.text(Face::Text, 36, x + k.x + (k.w - f.fonts.width(Face::Text, 36, s)) / 2, y + k.y + 51, s, kPaper);
+                continue;
+            }
+            // These have a button of their own as well.
+            static const struct { uint32_t button; const char* label; } wide[] = {{kTriangle, "Space"}, {kSquare, "Delete"}, {kOptions, "Search"}};
+            const int bw = buttonWidth(f, wide[c].button), left = x + k.x + (k.w - bw - 14 - f.fonts.width(Face::Text, 28, wide[c].label)) / 2;
+            drawButton(f, wide[c].button, left + bw / 2, y + k.y + kKeyH / 2, kMuted);
+            f.text(Face::Text, 28, left + bw + 14, y + k.y + 48, wide[c].label, kPaper);
         }
     f.stroke({x + x_.px() - 5, y + y_.px() - 5, w_.px() + 10, kKeyH + 10}, kTungsten, 16, 4);
 }

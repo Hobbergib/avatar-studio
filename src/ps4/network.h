@@ -5,8 +5,6 @@
 
 namespace av {
 
-std::string consoleAddress();  // this PS4 on its network; empty when it isn't on one
-
 class ConsoleSockets : public Sockets {
 public:
     int open(const std::string& host, int port, const std::atomic<bool>* stop, std::string& problem) override;

@@ -42,6 +42,10 @@ frames = [scene(300, 300).convert("RGB"), Image.new("RGB", (300, 300), (9, 9, 9)
 frames[0].save(P("anim.webp"), save_all=True, append_images=frames[1:], duration=100, lossless=True)
 frames[0].save(P("anim.gif"), save_all=True, append_images=frames[1:], duration=100)
 scene(6000, 4000).convert("RGB").save(P("phone24mp.jpg"), quality=90)
+shot = scene(1920, 1080).convert("RGB")      # like the PS4's own screenshots, about a megabyte
+rng = np.random.default_rng(1)
+shot = Image.fromarray(np.clip(np.asarray(shot, np.int16) + rng.integers(-14, 15, (1080, 1920, 1)), 0, 255).astype(np.uint8))
+shot.save(P("screenshot.jpg"), quality=88)
 for o in range(1, 9):   # store it turned, tagged so that a viewer shows it upright
     t = {1: None, 2: Image.FLIP_LEFT_RIGHT, 3: Image.ROTATE_180, 4: Image.FLIP_TOP_BOTTOM, 5: Image.TRANSPOSE,
          6: Image.ROTATE_90, 7: Image.TRANSVERSE, 8: Image.ROTATE_270}[o]

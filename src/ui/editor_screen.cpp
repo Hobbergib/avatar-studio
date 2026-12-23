@@ -42,7 +42,7 @@ std::string percent(double v) { return std::to_string(int(std::lround(v * 100)))
 Rect dropRect(int i) {
     if (i < kBackdropCount) return {kPanelX + 7 + i * 84, kViewY, kDrop, kDrop};
     i -= kBackdropCount;
-    const int top = i < kLandscapes ? kViewY + 134 : kViewY + 466;
+    const int top = i < kLandscapes ? kViewY + 100 : kViewY + 400;
     return {kPanelX + i % 6 * kScenePitch, top + i % kLandscapes / 6 * kScenePitch, kSceneThumb, kSceneThumb};
 }
 
@@ -59,53 +59,22 @@ bool App::backdropHidden() const {
 }
 
 std::vector<Hint> App::editHints() const {
+    std::vector<Hint> h;
     switch (panel_) {
-        case Panel::Backdrops: {
-            std::vector<Hint> h{{kCross, "Choose"}, {kCircle, "Cancel"}};
-            if (cutting_ && !cutLayer_) h.push_back({kTriangle, "Stop"});
-            else if (backdropHidden()) h.push_back({kTriangle, "Remove the picture's background"});
-            return h;
-        }
-        case Panel::Draw:
-            return {{kCross, "Draw"}, {kCircle, "Done"}, {kSquare, "Undo"}, {kTriangle, "Clear"}, {kPadAll, "Pen and colour"}, {kL1 | kR1, "Size"}};
-        case Panel::Layers: {
-            std::vector<Hint> h{{kCross, chosen_ ? "Change" : "Edit"}, {kCircle, "Back"}, {kSquare, "Undo"}};
+        case Panel::Main: h = {{kSquare, "Undo"}, {kTriangle, "Start over"}, {kOptions, "Preview"}}; break;
+        case Panel::Backdrops:
+            if (cutting_ && !cutLayer_) h = {{kTriangle, "Stop"}};
+            else if (backdropHidden()) h = {{kTriangle, "Remove the picture's background"}};
+            break;
+        case Panel::Draw: h = {{kSquare, "Undo"}, {kTriangle, "Clear"}, {kL1 | kR1, "Size"}}; break;
+        case Panel::Layers:
+            h = {{kSquare, "Undo"}};
             if (chosen_) h.push_back({kTriangle, "Remove"});
             if (stackSize() > 1) h.push_back({kL1 | kR1, "Reorder"});
-            return h;
-        }
-        case Panel::Layer: {
-            const std::vector<LayerRow> rows = layerRows();
-            const LayerRow r = rows[size_t(std::min(layerRow_, int(rows.size()) - 1))];
-            const bool cuttingThis = cutting_ && cutLayer_ == chosen_;
-            const char* what = "Done";
-            if (r == LayerRow::Remove) what = "Remove";
-            if (r == LayerRow::CutOut) what = cuttingThis ? "Stop" : "Change";
-            std::vector<Hint> h{{kCross, what}, {kCircle, "Back"}, {kSquare, "Undo"}, {kOptions, "Preview"}};
-            return h;
-        }
-        case Panel::Main: break;
+            break;
+        case Panel::Layer: h = {{kSquare, "Undo"}, {kOptions, "Preview"}}; break;
     }
-    const char* what = nullptr;
-    switch (EditRow(row_)) {
-        case EditRow::CutOut: what = cutting_ && !cutLayer_ ? "Stop" : edit_.cut ? "Put it back" : "Remove"; break;
-        case EditRow::Backdrop: what = "Choose"; break;
-        case EditRow::Advanced: what = advanced_ ? "Turn off" : "Turn on"; break;
-        case EditRow::Draw: what = "Draw"; break;
-        case EditRow::Sticker: what = "Choose a picture"; break;
-        case EditRow::Layers: what = "Open"; break;
-        default: break;
-    }
-    std::vector<Hint> h{{kCross, what ? what : "Preview"}, {kCircle, "Back"}, {kSquare, "Undo"}, {kTriangle, "Start over"}};
-    if (what) h.push_back({kOptions, "Preview"});
     return h;
-}
-
-std::vector<Hint> App::stickHints() const {
-    if (screen_ != Screen::Edit || panel_ == Panel::Backdrops) return {};
-    if (panel_ == Panel::Draw) return {{kStickL, "Cursor"}};
-    if (panel_ != Panel::Main && chosen_) return {{kStickL, "Move"}, {kStickR, "Size and turn"}};
-    return {{kStickL, "Move"}, {kStickR, "Zoom"}};
 }
 
 // ---- Rows ------------------------------------------------------------------
@@ -272,8 +241,6 @@ ImagePtr App::smallScene(int i) {
 
 void App::drawBackdropPanel(Frame& f) {
     f.text(Face::Title, 44, kPanelX, 132, "Background", kPaper);
-    const std::string name = backdropName(dropFocus_);
-    dropName_.draw(f, clock_, Face::Text, 30, kRight_ - f.fonts.width(Face::Text, 30, name), 130, name, kMuted);
     const float in = sceneThumbs_.empty() ? 0 : std::clamp(float(clock_ - sceneThumbsBorn_) / 0.2f, 0.0f, 1.0f);
     for (int i = 0; i < kBackdropCount + kSceneCount; i++) {
         const Rect r = dropRect(i);
@@ -285,13 +252,9 @@ void App::drawBackdropPanel(Frame& f) {
             f.setOpacity(1);
         }
     }
-    f.text(Face::Text, 28, kPanelX, dropRect(kBackdropCount).y - 20, "Landscapes", kMuted);
-    f.text(Face::Text, 28, kPanelX, dropRect(kBackdropCount + kLandscapes).y - 20, "Patterns", kMuted);
     f.stroke({dropX_.px() - 7, dropY_.px() - 7, dropW_.px() + 14, dropH_.px() + 14}, kTungsten, 20, 4);
-    std::string note;
-    if (cutting_ && !cutLayer_) note = "Removing the picture's background: " + std::to_string(std::clamp(int(*cutPercent_), 0, 100)) + "%";
-    else if (backdropHidden()) note = "Your picture covers all of this. Remove its background to see the new one.";
-    dropNote_.draw(f, clock_, Face::Text, 26, kPanelX, 962, note, kPaper);
+    dropNote_.draw(f, clock_, Face::Text, 28, kPanelX, dropRect(kBackdropCount + kSceneCount - 1).bottom() + 56,
+                   cutting_ && !cutLayer_ ? "Removing background: " + std::to_string(std::clamp(int(*cutPercent_), 0, 100)) + "%" : "", kPaper);
 }
 
 // Samples of every pen in the chosen colour.
@@ -355,8 +318,6 @@ void App::drawPenPanel(Frame& f) {
     const float h = sizeHeat_;
     drawRow(f, size.y, h, "Size");
     drawSlider(f, size.y, h, float(penSize_) / float(kPenSizeCount - 1), 0, std::to_string(penSize_ + 1));
-    paragraph(f, Face::Text, 28, kPanelX, size.bottom() + 74, kPanelW, 40,
-              "Hold X or R2 to draw. You can also slide a finger over the touchpad to move the cursor, and press the touchpad to draw.", kMuted);
 }
 
 ImagePtr App::layerThumbOf(const Layer& l) {
@@ -369,8 +330,6 @@ ImagePtr App::layerThumbOf(const Layer& l) {
 
 void App::drawLayersPanel(Frame& f) {
     f.text(Face::Title, 44, kPanelX, 132, "Layers", kPaper);
-    const std::string note = "Front first";
-    f.text(Face::Text, 26, kRight_ - f.fonts.width(Face::Text, 26, note), 130, note, kMuted);
     const int scroll = listScroll_.px();
     f.pushClip({kPanelX, kViewY, kPanelW, kListShown * kListRowH});
     const Rect focus{kPanelX, kViewY + listY_.px() - scroll, kPanelW, kListRowH - 6};
@@ -382,15 +341,10 @@ void App::drawLayersPanel(Frame& f) {
         f.push(0, 0, row.second.in);
         f.fill({kPanelX + 18, y + 7, 56, 56}, 0xFF2B454B, 8);
         f.image(layerThumbOf(l), kPanelX + 18, y + 7, 8);
-        f.text(Face::Text, 30, kPanelX + 98, y + 46, f.fonts.ellipsize(Face::Text, 30, l.name, id ? kPanelW - 160 : kPanelW - 380), blend(kMuted, kPaper, layerHeat_.of(id)));
-        if (!id) {
-            const std::string what = "Main picture";
-            f.text(Face::Text, 26, kPanelX + kPanelW - 32 - f.fonts.width(Face::Text, 26, what), y + 45, what, kMuted);
-        }
+        f.text(Face::Text, 30, kPanelX + 98, y + 46, f.fonts.ellipsize(Face::Text, 30, l.name, kPanelW - 130), blend(kMuted, kPaper, layerHeat_.of(id)));
         f.pop();
     }
     f.popClip();
-    listNote_.draw(f, clock_, Face::Text, 28, kPanelX, kViewY + kListRowH + 50, edit_.layers.empty() ? "Stickers and drawings you add show up here." : "", kMuted);
 }
 
 void App::drawLayerPanel(Frame& f) {
@@ -404,7 +358,7 @@ void App::drawLayerPanel(Frame& f) {
     for (int i = 0; i < int(rows.size()); i++) {
         const int y = kViewY + i * kRowH;
         const float h = optionHeat_.of(i);
-        static const char* const labels[] = {"Size", "Turn", "Mirror", "Opacity", "Remove background", "Order", "Remove this layer"};
+        static const char* const labels[] = {"Size", "Turn", "Mirror", "Opacity", "Remove background", "Order", "Remove layer"};
         drawRow(f, y, h, labels[int(rows[size_t(i)])]);
         switch (rows[size_t(i)]) {
             case LayerRow::Size: drawSlider(f, y, h, float(std::log(l->size / 0.04) / std::log(3 / 0.04)), 0, percent(l->size)); break;

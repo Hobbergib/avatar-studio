@@ -23,7 +23,6 @@ enum Button : uint32_t {
     kCross = 16, kCircle = 32, kSquare = 64, kTriangle = 128,
     kL1 = 256, kR1 = 512, kOptions = 1024, kR2 = 2048,
     kTouch = 4096,  // the touchpad pressed down
-    kStickL = 1 << 20, kStickR = 1 << 21, kPadAll = 1 << 22,  // only in hints
 };
 
 struct Pad {
@@ -39,7 +38,6 @@ struct Services {
     bool access = true;         // profile folders can be reached
     uint32_t user = 0;          // who started the app
     double (*millis)() = nullptr;             // a steady clock
-    std::function<std::string()> address;     // this console's IP address, or empty
     std::function<std::string()> menuReport;  // writes the report; returns a sentence about it
     Fetch fetch;  // gets something from the internet; called from several threads
 };
@@ -47,7 +45,7 @@ struct Services {
 class App {
 public:
     enum class Screen { Browse, Edit, Preview, Done, NoAccess };
-    enum class Sheet { None, Profiles, Restore, More, Keyboard };
+    enum class Sheet { None, Profiles, More, Restore, Delete, Keyboard };
     enum class Panel { Main, Backdrops, Draw, Layers, Layer };
 
     App(Services s, Fonts& fonts, Pool& pool);
@@ -72,7 +70,6 @@ public:
     int row() const { return row_; }
     const std::string& toast() const { return toast_; }
     bool picking() const { return picking_; }
-    int searchIn() const { return searchIn_; }
     const std::string& typed() const { return keys_.text(); }
 
 private:
@@ -86,7 +83,7 @@ private:
     void goUp();
     bool canGoUp() const;
     void refresh();
-    void gotListing(int visit, const Listing& l);
+    void gotListing(const Listing& l);
     void showList(bool first);
     void focusChanged();
     void aimGrid();
@@ -94,31 +91,37 @@ private:
     void gotPicture(const Entry& e, const std::shared_ptr<Mips>& m);
     void stopOpening();
     void say(const std::string& s);
-    void askAddress();
     void show(Screen s);
     void openSheet(Sheet s);
     void closeSheet();
 
-    // Searching online
+    // Searching Wallhaven
     void search(const std::string& words);
     void askMore();
-    void gotAnswer(int ticket, Service s, const std::shared_ptr<Reply>& r);
-    void onlineChanged();
+    void gotAnswer(int ticket, const std::shared_ptr<Reply>& r);
+    void foundChanged();
     std::string whereText() const;
 
     // Pictures
-    struct Thumb { ImagePtr image; bool failed = false, asked = false; uint64_t used = 0; double born = 0; };
+    struct Thumb {
+        ImagePtr image;
+        bool failed = false, asked = false;
+        Source source = Source::Inbox;
+        int64_t size = 0, modified = 0;
+        std::shared_ptr<std::atomic<uint64_t>> seen;  // the last frame it was in, for the thread that makes it
+        double born = 0;
+    };
     Thumb& thumb(const Entry& e);
     static std::string keyOf(const Entry& e);
-    void askPortrait();
-    void sharpenPortrait();
+    void checkThumbs(Source s);
     void loadProfiles();
     void gotProfiles(std::vector<Profile> list, uint32_t keep);
     void loadAvatar(const Profile& p);
     void openProfiles();
     void aimProfiles(bool jump);
     const Entry* focused() const { return list_.entries.empty() ? nullptr : &list_.entries[size_t(selected_)]; }
-    bool cannotOpen(const Entry& e) const;
+    bool canDelete() const;
+    void deletePicture();
     void preparePreview();
     void applyAvatar();
     void restoreAvatar();
@@ -169,8 +172,6 @@ private:
     // Drawing (screens.cpp, editor_screen.cpp)
     std::vector<Hint> hints() const;
     std::vector<Hint> editHints() const;
-    std::vector<Hint> stickHints() const;
-    void describeFocus();
     void drawBrowse(Frame& f);
     void drawGrid(Frame& f);
     void drawEmpty(Frame& f);
@@ -199,6 +200,7 @@ private:
     void drawSheet(Frame& f);
     void drawToast(Frame& f);
     void drawAvatar(Frame& f, const ImagePtr& img, const Rect& r, int radius);  // or a blank figure
+    void drawChoice(Frame& f, int x, int y, const std::string& label);  // what X does here, as a button
     int paragraph(Frame& f, Face face, int size, int x, int y, int width, int leading, const std::string& s, Pixel c);
 
     Services svc_;
@@ -213,19 +215,21 @@ private:
     Sheet sheet_ = Sheet::None;
     float screenAge_ = 1;
     double clock_ = 0;
-    uint64_t frame_ = 0;
+    std::atomic<uint64_t> frame_{0};
 
     // Motion
-    Stage screens_, sheets_, toasts_, who_, face_, credit_, grid_, now_, panels_, views_, moreText_, penSamples_;
+    Stage screens_, sheets_, toasts_, who_, where_, grid_, heading_, now_, panels_, views_, penSamples_;
     std::map<int, Stage> values_;  // the words at the end of a row
-    Words title_, detail_, where_, heading_, sheetTitle_, dropName_, dropNote_, listNote_;
-    HintBar footer_, stickBar_, sheetBar_;
+    Words opening_, field_, fieldNote_, choice_, reportRow_, dropNote_;
+    HintBar footer_, sheetBar_;
     std::vector<Hint> hintsShown_;
     std::string whereShown_;
-    Heat tabHeat_, tileHeat_, rowHeat_, layerHeat_, optionHeat_, profileHeat_, penHeat_, colorHeat_, searchHeat_;
+    bool whereSearch_ = false;  // it is what was searched for
+    Heat tabHeat_, tileHeat_, rowHeat_, layerHeat_, optionHeat_, profileHeat_, penHeat_, colorHeat_, moreHeat_;
     float sizeHeat_ = 0, cursorIn_ = 0;
     float shade_ = 0;    // how dark it is behind a sheet
     float busyFor_ = 0;  // how long the person has been waiting for something
+    float openingIn_ = 0;  // the note on the picture that is being opened
 
     // Input repeat
     uint32_t last_ = 0, repeating_ = 0, held_ = 0;
@@ -238,40 +242,32 @@ private:
     std::map<std::string, std::string> remembered_;  // folder -> last selected name
     Listing list_;
     bool listed_ = false, listing_ = false, loading_ = false;
-    std::atomic<int> visit_{0};  // read by background jobs to drop stale work
-    float sinceList_ = 0, focusAge_ = 0, sinceAddress_ = 99;
+    std::atomic<int> look_{0};  // the latest look at a folder; the ones before it don't count any more
+    float sinceList_ = 0;
+    int drives_ = 0;  // USB drives at the last look
     int selected_ = 0;
-    std::string address_;
+    Entry doomed_;  // what the person is asked about before it is deleted
     std::map<std::string, Thumb> thumbs_;
-    std::map<std::string, ImagePtr> portraits_;
-    std::string portraitWanted_;
-    ImagePtr portrait_;
-    bool portraitBlank_ = false;  // a picture that can't be shown, instead of a person without an avatar
-    std::string aboutTitle_, aboutDetail_, aboutCredit_;
-    Glide scroll_, ringX_, ringY_, tabX_, tabW_, searchX_, searchW_;
+    Glide scroll_, ringX_, ringY_, tabX_, tabW_;
     int gridFrom_ = 0;        // which side the next listing comes in from
     bool gridHeld_ = false;   // the old listing stays until the new one is there
     double gridSince_ = 0;
-    int opening_ = 0;         // drops a picture that isn't wanted any more
+    int openTicket_ = 0;      // drops a picture that isn't wanted any more
     std::shared_ptr<std::atomic<bool>> openStop_;
     std::shared_ptr<std::atomic<int>> openPercent_;
 
-    // Searching online
+    // Searching Wallhaven
     std::string words_, searchProblem_;
     std::vector<Entry> found_;
-    int searchIn_ = 0;         // on the keyboard: 0 pictures, 1 PSN avatars
-    int foundIn_ = 0;          // the same, for what is shown now
-    bool searched_ = false;
-    int ticket_ = 0, askService_ = 0, askPage_ = 1;
+    int ticket_ = 0, askPage_ = 0;  // the page to ask for next; 0 when there are no more
+    double askAfter_ = 0;
     bool asking_ = false;
-    std::string sharpWanted_;  // the picture being fetched in full for the portrait
-    std::shared_ptr<std::atomic<bool>> sharpStop_;
     Keyboard keys_;
 
     // Profiles
     std::vector<Profile> profiles_;
     int profileIndex_ = 0, profileFocus_ = 0;
-    struct Avatar { ImagePtr small, medium, large; };  // 80, 260 and 480 pixels
+    struct Avatar { ImagePtr small, medium; };  // 80 and 260 pixels
     std::map<uint32_t, Avatar> avatars_;
     ImagePtr avatarOf(const Profile* p, ImagePtr Avatar::*size) const;
     Glide profileY_, profileScroll_;
@@ -334,11 +330,17 @@ private:
     std::vector<ImagePtr> penThumbs_;
     int penThumbColor_ = -1;
 
+    // The OPTIONS sheet
+    enum class More { Restore, Report };
+    std::vector<More> moreRows() const;
+    int moreRow_ = 0;
+    Glide moreY_;
+
     // Preview and result
     ImagePtr result_[4];
     Edit previewed_;  // what the preview shows is what gets applied
     bool applying_ = false, applied_ = false, reporting_ = false;
-    std::string doneTitle_, doneText_, toast_, reportText_;
+    std::string doneTitle_, doneText_, toast_;
     float toastAge_ = 99;
 
     // Last: their threads stop before anything they use goes away.

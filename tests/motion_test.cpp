@@ -1,6 +1,7 @@
 // Watches every frame while the menus change. Nothing may blink: text and
 // pictures never drop away on the way from one state to the next, and no
 // single frame makes most of the change, whether things slide or fade.
+#include <atomic>
 #include <iterator>
 #include "rig.h"
 
@@ -68,8 +69,10 @@ int main(int argc, char** argv) {
     makeFolders(root + "/mnt/usb0/Holiday");
     makeFolders(root + "/mnt/usb0/Pets");
     for (const char* f : {"photo.jpg", "photo.webp", "progressive.jpg", "gray.jpg", "photo.png", "photo.bmp"}) copyFile(samples + "/" + f, root + "/mnt/usb0/" + f);
-    copyFile(samples + "/photo.jpg", root + "/data/avatars/one.jpg");
+    for (const char* f : {"one", "two", "three"}) copyFile(samples + "/photo.jpg", root + "/data/avatars/" + f + ".jpg");
+    std::atomic<bool> waiting{false};
     s.fetch = [&](const Request& q) {
+        while (waiting) usleep(1000);
         std::string body;
         if (q.url.find("/api/") != std::string::npos) {
             for (int i = 0; i < 24; i++) body += (i ? "," : "") + std::string("{\"id\":\"") + std::to_string(i) + "\",\"purity\":\"sfw\",\"dimension_x\":640,\"dimension_y\":480,\"file_size\":9000,\"path\":\"https://w.wallhaven.cc/full/" +
@@ -89,9 +92,9 @@ int main(int argc, char** argv) {
     r.app.reset(new App(s, r.fonts, r.pool));
     r.settle(120);
     Image room = *paintRoom(r.pool);
-    const Rect screen{0, 0, kScreenW, kScreenH}, footer{kLeft_, kFooterY - 24, 1000, 48}, tabs{kGridX, 90, 760, 64};
-    const Rect labels{kPanelX, kViewY, 300, kRowH * 8}, grid{kGridX, kGridY, kRight_ - kGridX, 540};
-    const Rect heading{kPanelX, 80, kRight_ - kPanelX, 70}, panel{kPanelX - 8, kViewY - 8, kRight_ - kPanelX + 16, kView + 16}, box{360, 180, 1200, 720};
+    const Rect screen{0, 0, kScreenW, kScreenH}, footer{kLeft_, kFooterY - 24, 1000, 48}, tabs{1000, kTabsY - 26, kRight_ - 1000, 64};
+    const Rect labels{kPanelX, kViewY, 300, kRowH * 8}, grid{kLeft_, kGridY, kRight_ - kLeft_, 540};
+    const Rect heading{kPanelX, 80, kRight_ - kPanelX, 70}, panel{kPanelX - 8, kViewY - 8, kRight_ - kPanelX + 16, kView + 16}, box{360, 180, 1200, 720}, top{kLeft_, 40, kRight_ - kLeft_, 120};
     // Within a menu, what stays the same has to stand still, too. `least` and
     // `jump` are how much has to be left, and how large a step may be.
     const auto smooth = [&](const char* what, uint32_t button, const std::vector<Rect>& areas, bool within = false, double least = 0.7, double jump = 0.35) {
@@ -107,13 +110,14 @@ int main(int argc, char** argv) {
         }
         printf("\n");
         CHECK(ok);
-        r.settle(30);
+        if (!waiting) r.settle(30);
     };
     smooth("switching tabs: the tab names", kR1, {tabs});
     r.press(kL1);
     smooth("switching tabs: the pictures", kR1, {grid});
     smooth("folder to folder: the hints", kRight, {footer});
     smooth("folder to picture: the hints", kRight, {footer});
+    smooth("next picture", kRight, {screen, footer}, true);
     smooth("opening a picture", kCross, {screen});
     smooth("next row in the editor", kDown, {labels}, true);
     smooth("next row again", kDown, {labels}, true);
@@ -160,14 +164,35 @@ int main(int argc, char** argv) {
     smooth("opening the profiles", kTriangle, {screen});
     smooth("next profile", kDown, {{kScreenW / 2 - 300, 300, 600, 560}});
     smooth("closing the profiles", kCircle, {screen});
+    r.press(kCross);
+    smooth("to the preview again", kOptions, {screen});
+    smooth("setting the avatar", kCross, {screen});
+    smooth("and on", kCross, {screen});
+    CHECK(r.app->screen() == App::Screen::Browse);
+    // The options, and deleting.
+    smooth("opening the options", kOptions, {screen});
+    smooth("next option", kDown, {{kScreenW / 2 - 300, 400, 600, 300}}, true);
+    smooth("closing the options", kCircle, {screen});
+    r.press(kOptions);
+    smooth("asking before restoring", kCross, {screen});
+    r.press(kCircle);
+    r.press(kL1);
+    smooth("asking before deleting", kSquare, {screen});
+    smooth("not deleting after all", kCircle, {screen});
+    r.press(kSquare);
+    smooth("deleting", kCross, {screen});
+    CHECK(r.app->entries().size() == 2);
+    r.press(kR1);
     // Searching online.
     for (int i = 0; i < 3; i++) r.press(kR1);
     smooth("to the keyboard", kCross, {screen, box});
     smooth("next key", kRight, {box}, true);
     smooth("typing a letter", kCross, {box}, true, 0.7, 1);  // appears at once, but nothing else moves
-    smooth("to PSN avatars", kR1, {box});
-    smooth("and back to pictures", kL1, {box});
-    smooth("starting a search", kOptions, {screen, grid}, false, 0.4);  // there is nothing yet for a moment
+    waiting = true;  // the answer takes longer than the keyboard needs to go
+    smooth("starting a search", kOptions, {screen, top});
+    waiting = false;
+    smooth("the answer arrives", 0, {screen, top});
+    r.settle(60);
     smooth("next result", kRight, {grid, footer});
     smooth("opening a result", kCross, {screen});
     smooth("back to the results", kCircle, {screen});

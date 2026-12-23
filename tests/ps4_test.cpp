@@ -4,9 +4,11 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
 #include <map>
+#include <pthread.h>
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -35,10 +37,29 @@ using namespace av;
 int g_failed = 0, g_checks = 0;
 int ps4_main();
 
+// As in the PS4 program, where these are linked in and use src/ps4/heap.cpp.
+void* operator new(size_t n) { void* p = malloc(n ? n : 1); if (!p) abort(); return p; }
+void* operator new[](size_t n) { return operator new(n); }
+void operator delete(void* p) noexcept { free(p); }
+void operator delete[](void* p) noexcept { free(p); }
+void operator delete(void* p, size_t) noexcept { free(p); }
+void operator delete[](void* p, size_t) noexcept { free(p); }
+
 static const std::string kRoot = AV_TEST_FOLDER;
 static std::string g_shots;
 static std::atomic<int64_t> g_direct{0};
-static std::atomic<int> g_directCalls{0};
+static bool g_noDirect = false;
+static std::atomic<int> g_directCalls{0}, g_unmaps{0}, g_looks{0};  // looks: questions about one file
+static std::map<std::string, int> g_opened;  // files and folders, and how often
+static pthread_mutex_t g_openedLock = PTHREAD_MUTEX_INITIALIZER;
+static std::atomic<double> g_lastOpened{0};
+static double seconds() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return double(t.tv_sec) + double(t.tv_nsec) / 1e9; }
+static void opened(const char* path) {
+    pthread_mutex_lock(&g_openedLock);
+    g_opened[path]++;
+    pthread_mutex_unlock(&g_openedLock);
+    if (strstr(path, ".jpg")) g_lastOpened = seconds();
+}
 static Pixel* g_buffers[2];
 static int64_t g_submitted = 0, g_shown = 0;
 static int g_lastBuffer = -1, g_prios = 0, g_videoError = 0;
@@ -60,12 +81,17 @@ static int32_t consoleInfo(int failed, const struct stat& s, void* out) {
 }
 
 extern "C" {
-int32_t sceKernelStat(const char* path, OrbisKernelStat* out) { struct stat s; int bad = stat(path, &s); return consoleInfo(bad, s, out); }
+int __real_open(const char*, int, ...);
+int __wrap_open(const char* path, int flags, ...) { opened(path); return __real_open(path, flags, 0777); }
+DIR* __real_opendir(const char*);
+DIR* __wrap_opendir(const char* path) { opened(path); return __real_opendir(path); }
+int32_t sceKernelStat(const char* path, OrbisKernelStat* out) { g_looks++; struct stat s; int bad = stat(path, &s); return consoleInfo(bad, s, out); }
 int32_t sceKernelFstat(int32_t f, OrbisKernelStat* out) { struct stat s; int bad = fstat(f, &s); return consoleInfo(bad, s, out); }
 size_t sceKernelGetDirectMemorySize() { return size_t(5) << 30; }
 int32_t sceKernelAllocateDirectMemory(off_t, off_t, size_t n, size_t align, int32_t, off_t* out) {
     static std::atomic<int64_t> next{0};
     CHECK(n % 0x4000 == 0 && align % 0x4000 == 0);
+    if (g_noDirect) return int32_t(0x80020023);
     *out = next.fetch_add(int64_t(n)) + 0x4000;
     g_direct += int64_t(n);
     g_directCalls++;
@@ -80,7 +106,7 @@ int32_t sceKernelMapDirectMemory(void** at, size_t n, int32_t, int32_t, off_t, s
     *at = a;
     return 0;
 }
-int32_t sceKernelMunmap(void* p, size_t n) { return munmap(p, n); }
+int32_t sceKernelMunmap(void* p, size_t n) { g_unmaps++; return munmap(p, n); }
 int32_t sceKernelReleaseDirectMemory(off_t, size_t n) { g_direct -= int64_t(n); return 0; }
 uint64_t sceKernelGetProcessTime(void) { return g_micros; }
 int32_t sceKernelCreateEqueue(OrbisKernelEqueue* q, const char*) { *q = 7; return 0; }
@@ -211,11 +237,14 @@ static const Act kScript[] = {
     {1750, ORBIS_PAD_BUTTON_CROSS, 128},    // preview
     {2300, ORBIS_PAD_BUTTON_CROSS, 128},    // set
 };
+static bool g_folderRun = false;
+static uint32_t folderButtons();
 int32_t scePadReadState(int32_t h, OrbisPadData* d) { uses(int(ORBIS_SYSMODULE_INTERNAL_PAD));
     CHECK(h == 9);
     d->connected = 1;
     d->leftStick = {130, 124};  // a slightly worn stick
     d->rightStick = {127, 128};
+    if (g_folderRun) { d->buttons = folderButtons(); return 0; }
     for (const Act& a : kScript)
         if (g_submitted >= a.frame && g_submitted < a.frame + 4) { d->buttons = a.buttons; d->rightStick.y = a.ry; }
     // A finger on the touchpad draws with R2 to the right, then with the pad pressed down.
@@ -237,8 +266,47 @@ static void shot(int b, const char* name) {
     std::ofstream(g_shots + "/" + name, std::ios::binary).write(reinterpret_cast<char*>(png.data()), long(png.size()));
 }
 
+// Goes into a folder of screenshots and looks through all of it. A PS4
+// switched itself off here, so this has to leave the console's system alone:
+// no taking and giving back of memory, and no file touched more than needed.
+constexpr int kShots = 90;
+static const std::string kShotFolder = kRoot + "/shots/CUSA00001";
+static uint32_t folderButtons() {
+    static const uint32_t steps[] = {ORBIS_PAD_BUTTON_R1, ORBIS_PAD_BUTTON_R1, ORBIS_PAD_BUTTON_RIGHT, ORBIS_PAD_BUTTON_CROSS, ORBIS_PAD_BUTTON_CROSS};
+    static size_t step = 0;
+    static int64_t since = 0;
+    static int direct = 0, unmaps = 0, looks = 0;
+    const int64_t wait = g_submitted - since;
+    const bool quiet = seconds() - g_lastOpened > 0.4;
+    if (step < 5) {
+        if (wait < 100) return 0;
+        if (wait == 100) { direct = g_directCalls; unmaps = g_unmaps; looks = g_looks; pthread_mutex_lock(&g_openedLock); g_opened.clear(); pthread_mutex_unlock(&g_openedLock); }
+        if (wait < 104) return steps[step];
+        step++;
+        since = g_submitted;
+        return 0;
+    }
+    // Hold Down to the end, then let it settle.
+    if (wait < 1500) return wait > 300 ? uint32_t(ORBIS_PAD_BUTTON_DOWN) : 0;
+    if (!quiet) return 0;
+    pthread_mutex_lock(&g_openedLock);
+    int files = 0, most = 0;
+    for (const auto& o : g_opened) if (o.first.find(".jpg") != std::string::npos) { files++; most = std::max(most, o.second); }
+    printf("ps4: a folder of %d screenshots: %d opened (at most %d times each), folder read %d times, %d questions about files, memory taken %d and given back %d times\n",
+           kShots, files, most, g_opened[kShotFolder], g_looks - looks, g_directCalls - direct, g_unmaps - unmaps);
+    CHECK(files > 8 && most == 1);
+    CHECK(g_opened[kShotFolder] == 1);
+    CHECK(g_looks - looks <= files);
+    CHECK(g_directCalls == direct && g_unmaps == unmaps);
+    pthread_mutex_unlock(&g_openedLock);
+    shot(g_lastBuffer, "ps4-5-folder.png");
+    fflush(stdout);
+    _exit(g_failed ? 1 : 0);
+}
+
 static void onFlip(int b) {
     usleep(700);
+    if (g_folderRun) return;
     if (g_submitted == 550) shot(b, "ps4-1-browse.png");
     if (g_submitted == 1580) shot(b, "ps4-2-draw.png");
     if (g_submitted == 2250) shot(b, "ps4-3-preview.png");
@@ -296,15 +364,46 @@ int main(int argc, char** argv) {
     if (argc < 4) return 2;
     g_shots = argv[2];
     {
-        int64_t before = g_direct;
-        pthread_t t[6];
-        for (uintptr_t i = 0; i < 6; i++) pthread_create(&t[i], nullptr, churn, reinterpret_cast<void*>(i + 1));
-        for (pthread_t x : t) pthread_join(x, nullptr);
-        CHECK(g_directCalls > 100);
-        CHECK(g_direct == before);  // everything was given back
+        // Everything large comes out of one piece, taken once and kept: going
+        // to the console for each block is what this is there to avoid.
+        void* first = malloc(1 << 20);
+        CHECK(g_directCalls == 1 && reinterpret_cast<uintptr_t>(first) % 64 == 0);
+        const int64_t piece = g_direct;
+        for (int round = 0; round < 2; round++) {
+            pthread_t t[6];
+            for (uintptr_t i = 0; i < 6; i++) pthread_create(&t[i], nullptr, churn, reinterpret_cast<void*>(i + 1));
+            for (pthread_t x : t) pthread_join(x, nullptr);
+        }
+        free(first);
+        CHECK(g_directCalls == 1 && g_unmaps == 0);
+        // With all of it free again, it is one whole.
+        void* volatile most = malloc(size_t(piece) - 4096);
+        CHECK(most && g_directCalls == 1);
+        // More than is left: another piece, which is kept as well.
+        for (int round = 0; round < 3; round++) {
+            void* volatile more = malloc(size_t(700) << 20);
+            CHECK(more && g_directCalls == 2);
+            free(more);
+        }
+        free(most);
+        CHECK(g_unmaps == 0);
+        // Growing and shrinking keeps what is in it.
+        auto* r = static_cast<uint8_t*>(malloc(1000));
+        for (int i = 0; i < 1000; i++) r[i] = uint8_t(i);
+        for (size_t n : {200000u, 5000000u, 4999000u, 300u}) {
+            r = static_cast<uint8_t*>(realloc(r, n));
+            for (int i = 0; i < 300; i++) if (r[i] != uint8_t(i)) { CHECK(!"kept by realloc"); break; }
+        }
+        free(r);
         volatile size_t huge = size_t(1) << 60;  // volatile: or the compiler skips the call
         void* volatile none = malloc(huge);
         CHECK(none == nullptr);
+        // Without direct memory there is still the ordinary kind.
+        g_noDirect = true;
+        void* volatile other = malloc(size_t(1500) << 20);
+        CHECK(other != nullptr);
+        free(other);
+        g_noDirect = false;
     }
     {  // Whatever changed between frames, the shown buffer matches the canvas.
         Pool pool(3);
@@ -430,5 +529,18 @@ int main(int argc, char** argv) {
         return ps4_main();
     }
     g_running = true;
+    if (const pid_t child = fork()) {
+        int status = 0;
+        waitpid(child, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    } else {
+        makeFolders(kShotFolder);
+        std::vector<uint8_t> file;
+        CHECK(readFile(argv[4], file, 8 << 20));
+        for (int i = 0; i < kShots; i++) std::ofstream(kShotFolder + "/shot" + std::to_string(i) + ".jpg", std::ios::binary).write(reinterpret_cast<const char*>(file.data()), long(file.size()));
+        g_failed = 0;
+        g_folderRun = true;
+        return ps4_main();
+    }
     return ps4_main();
 }

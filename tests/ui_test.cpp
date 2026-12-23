@@ -20,6 +20,25 @@ int main(int argc, char** argv) {
         r.fonts.setFallbacks({"/no/such/font.ttf", samples + "/photo.jpg", other});
         CHECK(shape(r.fonts, "\xD0\x96") != shape(r.fonts, "\xD0\x94"));
     }
+    {   // The backdrop is an even light: towards it every tone only rises, never back and forth.
+        const Image room = *paintRoom(r.pool);
+        int most[3] = {}, x0 = 0, y0 = 0, rough = 0, both = 0;
+        const auto tone = [&](int x, int y, int c) { return int(room.row(y)[x] >> c * 8 & 255); };
+        for (int c = 0; c < 3; c++) for (Pixel p : room.px) most[c] = std::max(most[c], int(p >> c * 8 & 255));
+        for (int y = kScreenH - 1; y >= 0; y--) for (int x = kScreenW - 1; x >= 0; x--) if (tone(x, y, 0) == most[0] && tone(x, y, 1) == most[1] && tone(x, y, 2) == most[2]) { x0 = x; y0 = y; }
+        for (int y = 0; y < kScreenH; y++)
+            for (int x = 0; x < kScreenW; x++) {
+                int steps = 0;
+                for (int c = 0; c < 3; c++) {
+                    if (x) { const int d = tone(x, y, c) - tone(x - 1, y, c); rough += (d < 0 && x <= x0 - 8) || (d > 0 && x >= 700) || abs(d) > 1; steps += d != 0; }
+                    if (y) { const int d = tone(x, y, c) - tone(x, y - 1, c); rough += (d < 0 && y <= y0 - 8) || (d > 0 && y >= 700) || abs(d) > 1; }
+                }
+                both += steps > 1;
+            }
+        if (rough || both > 9000) printf("backdrop: %d places back and forth, %d where several tones step at once\n", rough, both);
+        CHECK(!rough);
+        CHECK(both < 9000);  // or the bands of light would get an edge
+    }
     r.app.reset(new App(s, r.fonts, r.pool));
     using Screen = App::Screen;
     using Sheet = App::Sheet;
@@ -28,7 +47,7 @@ int main(int argc, char** argv) {
     r.settle();
     r.shot("01-inbox-empty");
     r.press(kCross); r.press(kSquare);
-    CHECK(r.app->screen() == Screen::Browse && !r.app->toast().empty());
+    CHECK(r.app->screen() == Screen::Browse && r.app->sheet() == Sheet::None && r.app->toast().empty());
     r.press(kR1);
     r.shot("02-usb-empty");
 
@@ -78,6 +97,12 @@ int main(int argc, char** argv) {
     Pad nudge; nudge.lx = 0.5f;
     r.step(nudge); r.step(nudge);
     CHECK(r.app->viewDraft());
+    {   // Not made of blocks: neighbours differ within a pair as they do between pairs.
+        const Image& v = *r.app->view();
+        int within = 0, beyond = 0;
+        for (int y = 0; y < kView; y++) for (int x = 0; x < kView - 2; x += 2) { within += v.row(y)[x] != v.row(y)[x + 1]; beyond += v.row(y)[x + 1] != v.row(y)[x + 2]; }
+        CHECK(beyond > 1000 && within > beyond / 2);
+    }
     r.press(kSquare);
     CHECK(!r.app->viewDraft() && r.app->view()->px == sharp.px);
     r.app->draftAbove = 11;
@@ -117,16 +142,20 @@ int main(int argc, char** argv) {
     CHECK(r.app->sheet() == Sheet::Profiles);
     r.shot("12-profiles");
     r.press(kCircle);
-    r.press(kSquare);
-    CHECK(r.app->sheet() == Sheet::Restore);
-    r.shot("13-restore");
-    r.press(kCross);
-    CHECK(r.app->sheet() == Sheet::None && access((root + "/profile/0x10000002/avatar440.dds").c_str(), F_OK) != 0);
     r.press(kOptions);
-    r.shot("14-more");
+    CHECK(r.app->sheet() == Sheet::More);
+    r.shot("13-options");
     r.press(kCross);
-    r.shot("15-more-report");
+    CHECK(r.app->sheet() == Sheet::Restore);
+    r.shot("14-restore");
     r.press(kCircle);
+    CHECK(r.app->sheet() == Sheet::None && access((root + "/profile/0x10000002/avatar440.dds").c_str(), F_OK) == 0);
+    r.press(kOptions); r.press(kCross); r.press(kCross);
+    CHECK(r.app->sheet() == Sheet::None && access((root + "/profile/0x10000002/avatar440.dds").c_str(), F_OK) != 0);
+    r.press(kOptions);  // with the original back, only the report is left
+    r.shot("15-options-original");
+    r.press(kCross);
+    CHECK(r.app->sheet() == Sheet::None && r.app->toast().find("menu-report.txt") != std::string::npos);
 
     // A second drive goes in while the first is open: Back leads to the choice.
     r.press(kR1);
@@ -151,6 +180,23 @@ int main(int argc, char** argv) {
     copyFile(samples + "/photo.jpg", root + "/mnt/usb1/again.jpg");
     r.settle(150);
     CHECK(r.app->entries().size() == 1 && r.app->entries()[0].name == "again.jpg");
+    // The small copies follow when a file changes or can be opened after all.
+    const auto middle = [&] { return r.renderer.canvas()[(kGridY + kTile / 2) * kScreenW + kLeft_ + kTile / 2]; };
+    const auto becomes = [&](const char* sample, int64_t age) {
+        r.press(kL1);
+        copyFile(samples + sample, root + "/mnt/usb1/again.jpg", age);
+        r.press(kR1);
+        r.settle(60);
+        return middle();
+    };
+    const Pixel colour = middle(), gray = becomes("/gray.jpg", 100), broken = becomes("/cut.jpg", 200), repaired = becomes("/photo.jpg", 300);
+    CHECK(redOf(colour) > blueOf(colour) + 60 && redOf(gray) == blueOf(gray) && redOf(gray) > 150 && redOf(broken) < 100 && repaired == colour);
+    // Only the inbox is read again and again. Elsewhere, a new picture shows up the next time.
+    copyFile(samples + "/photo.jpg", root + "/mnt/usb1/b.jpg");
+    r.settle(150);
+    CHECK(r.app->entries().size() == 1);
+    r.press(kL1); r.press(kR1);
+    CHECK(r.app->entries().size() == 2 && r.app->entries()[1].name == "b.jpg");
 
     // An upload arrives in the inbox piece by piece.
     r.press(kL1);
@@ -164,7 +210,7 @@ int main(int argc, char** argv) {
         r.settle(30);
         if (i > 3) CHECK(r.app->entries().size() == 1 && r.app->entries()[0].arriving);
     }
-    r.shot("16-receiving");
+    r.shot("16-inbox-receiving");
     r.press(kCross);
     CHECK(r.app->screen() == Screen::Browse);
     up.close();
@@ -173,8 +219,70 @@ int main(int argc, char** argv) {
     r.press(kCross);
     CHECK(r.app->screen() == Screen::Edit);
     r.press(kCircle);
-    r.press(kR1); r.press(kR1);
-    r.shot("17-internal");
+
+    // Pictures in the Inbox can be deleted, and only those.
+    const auto there = [](const std::string& p) { return access(p.c_str(), F_OK) == 0; };
+    const std::string box = root + "/data/avatars/";
+    copyFile(samples + "/photo.webp", box + "b.webp", 2000);
+    copyFile(samples + "/alpha.png", box + "c.png", 3000);
+    copyFile(samples + "/cut.jpg", box + "d broken.jpg", 4000);
+    makeFolders(box + "Trip");
+    copyFile(samples + "/photo.png", box + "Trip/e.png", 5000);
+    copyFile(samples + "/photo.png", root + "/shots/f.png", 5000);
+    r.settle(150);
+    const auto on = [&] { return r.app->entries().empty() ? std::string() : r.app->entries()[size_t(r.app->selected())].name; };
+    for (int i = 0; i < 5; i++) r.press(kLeft);
+    CHECK(on() == "Trip" && r.app->entries().size() == 5);
+    r.press(kSquare);
+    CHECK(r.app->sheet() == Sheet::None);  // not a whole folder
+    r.press(kRight); r.press(kRight);
+    CHECK(on() == "b.webp");
+    r.shot("16-inbox");
+    r.press(kSquare);
+    CHECK(r.app->sheet() == Sheet::Delete && there(box + "b.webp"));
+    r.shot("17-delete");
+    r.press(kCircle);
+    CHECK(r.app->sheet() == Sheet::None && there(box + "b.webp"));
+    r.press(kSquare);
+    // Another picture arrives meanwhile: what was asked about is what goes.
+    copyFile(samples + "/photo.jpg", box + "a new one.jpg", 10);
+    r.settle(150);
+    r.press(kCross);
+    CHECK(r.app->sheet() == Sheet::None && !there(box + "b.webp") && there(box + "a new one.jpg") && there(box + "c.png") && there(box + "From my phone.jpg"));
+    CHECK(r.app->entries().size() == 5 && on() == "c.png" && r.app->toast().find("deleted") == std::string::npos);  // on to the next one
+    r.press(kRight);
+    CHECK(on() == "d broken.jpg");  // one that can't be opened goes as well
+    r.press(kSquare); r.press(kCross);
+    CHECK(!there(box + "d broken.jpg") && on() == "c.png");  // it was the last
+    // Gone already: that is what was wanted.
+    r.press(kSquare);
+    unlink((box + "c.png").c_str());
+    r.press(kCross);
+    CHECK(r.app->entries().size() == 3 && r.app->toast().find("deleted") == std::string::npos);
+    // A file that won't go away stays, and the person is told.
+    CHECK(on() == "From my phone.jpg" || on() == "a new one.jpg");
+    const std::string stubborn = box + on();
+    r.press(kSquare);
+    unlink(stubborn.c_str());
+    makeFolders(stubborn + "/inside");
+    r.press(kCross);
+    CHECK(r.app->sheet() == Sheet::None && there(stubborn) && r.app->toast().find("can't be deleted") != std::string::npos);
+    CHECK(system(("rm -r '" + stubborn + "'").c_str()) == 0);
+    r.settle(150);
+    for (int i = 0; i < 5; i++) r.press(kLeft);
+    r.press(kCross);
+    CHECK(on() == "e.png");
+    r.press(kSquare); r.press(kCross);
+    CHECK(!there(box + "Trip/e.png") && r.app->entries().empty());
+    r.shot("18-folder-empty");
+    r.press(kCircle);
+    for (int tab = 0; tab < 2; tab++) {  // nothing is deleted anywhere else
+        r.press(kR1);
+        if (tab) { r.press(kRight); r.press(kCross); CHECK(on() == "f.png"); }
+        r.press(kSquare);
+        CHECK(r.app->sheet() == Sheet::None);
+    }
+    r.shot("19-screenshots");
 
     // Mash every button for a while; nothing may crash or hang.
     srand(3);
@@ -186,6 +294,7 @@ int main(int argc, char** argv) {
         if (i % 40 == 0) usleep(3000);
     }
     r.settle();
+    CHECK(there(root + "/mnt/usb1/again.jpg") && there(root + "/shots/f.png") && there(box + "Trip"));
     printf("frames: %d, average %.2f ms, worst %.2f ms (update %.2f, describe %.2f, paint %.2f for %zu tiles)\n", r.frames,
            r.total / r.frames, r.worst, r.worstTick, r.worstDraw, r.worstPaint, r.worstTiles);
 
@@ -193,7 +302,7 @@ int main(int argc, char** argv) {
     s.access = false;
     r.app.reset(new App(s, r.fonts, r.pool));
     r.settle();
-    r.shot("18-no-goldhen");
+    r.shot("20-no-goldhen");
     r.app.reset();
     printf("ui: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

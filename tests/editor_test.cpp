@@ -243,7 +243,8 @@ int main(int argc, char** argv) {
     r.shot("40-after-mashing");
     printf("editor: frames %d, average %.2f ms, worst %.2f ms (update %.2f, describe %.2f, paint %.2f)\n", r.frames, r.total / r.frames, r.worst, r.worstTick, r.worstDraw, r.worstPaint);
 
-    // Advanced options are remembered.
+    // Advanced options are remembered. (Those buttons may have deleted the pictures.)
+    copyFile(samples + "/photo.jpg", inbox + "/one.jpg", 1000);
     r.app.reset(new App(s, r.fonts, r.pool));
     r.settle(60);
     r.press(kCross);

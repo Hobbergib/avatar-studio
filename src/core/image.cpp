@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <emmintrin.h>
 
 namespace av {
 
@@ -113,6 +114,28 @@ Image resize(const Image& src, int w, int h) {
         }
     }
     return d;
+}
+
+void enlarge(const Pixel* src, int side, int from, int to, Pixel* out) {
+    // Three parts of the nearest pixel and one of the next, both ways.
+    const auto load = [](const Pixel* p) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p)); };
+    const auto near = [](__m128i a, __m128i b) { return _mm_avg_epu8(a, _mm_avg_epu8(a, b)); };
+    std::vector<Pixel> line(size_t(side) + 8);
+    for (int y = from; y < to; y++) {
+        const Pixel* a = src + ptrdiff_t(y / 2) * side;
+        const Pixel* b = src + ptrdiff_t(std::clamp(y / 2 + (y & 1 ? 1 : -1), 0, side - 1)) * side;
+        Pixel* l = line.data() + 1;
+        int x = 0;
+        for (; x + 4 <= side; x += 4) _mm_storeu_si128(reinterpret_cast<__m128i*>(l + x), near(load(a + x), load(b + x)));
+        for (; x < side; x++) l[x] = Pixel(_mm_cvtsi128_si32(near(_mm_cvtsi32_si128(int(a[x])), _mm_cvtsi32_si128(int(b[x])))));
+        l[-1] = l[0];
+        l[side] = l[side - 1];
+        Pixel* o = out + ptrdiff_t(y) * side * 2;
+        for (x = 0; x < side; x++) {
+            const __m128i m = _mm_cvtsi32_si128(int(l[x]));
+            _mm_storel_epi64(reinterpret_cast<__m128i*>(o + x * 2), _mm_unpacklo_epi32(near(m, _mm_cvtsi32_si128(int(l[x - 1]))), near(m, _mm_cvtsi32_si128(int(l[x + 1])))));
+        }
+    }
 }
 
 Image coverCrop(const Image& src, int w, int h) {

@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <unistd.h>
 #include "../core/file_info.h"
@@ -19,13 +20,11 @@ App::App(Services s, Fonts& fonts, Pool& pool)
     advanced_ = fileInfo(svc_.places.inbox + "/.advanced", i);
     advancedIn_ = advanced_ ? 1 : 0;
     gotProfiles(store_.profiles(), svc_.user);
-    askAddress();
     go(Source::Inbox, "");
 }
 App::~App() {
     if (cutStop_) *cutStop_ = true;
     if (openStop_) *openStop_ = true;
-    if (sharpStop_) *sharpStop_ = true;
 }
 
 void App::say(const std::string& s) {
@@ -36,7 +35,7 @@ void App::say(const std::string& s) {
 }
 void App::show(Screen s) {
     const int way = int(s) > int(screen_) ? 1 : -1;
-    if (s != screen_) screens_.change(clock_, way * 56, 0, 0.24f);
+    if (s != screen_) { screens_.change(clock_, way * 56, 0, 0.24f); choice_ = Words(); }
     if (s == Screen::Browse) sinceList_ = 2;  // read the folder again now: there may be a new cutout in it
     screen_ = s;
     screenAge_ = 0;
@@ -44,6 +43,7 @@ void App::show(Screen s) {
 void App::openSheet(Sheet s) {
     sheets_.change(clock_, 0, 26, 0.2f);
     sheetBar_.clear();
+    reportRow_ = Words();
     sheet_ = s;
 }
 void App::closeSheet() {
@@ -57,7 +57,7 @@ void App::tick(float dt, const Pad& pad) {
     dt = std::min(dt, 0.05f);
     clock_ += double(dt);
     frame_++;
-    screenAge_ += dt; toastAge_ += dt; focusAge_ += dt; sinceEdit_ += dt;
+    screenAge_ += dt; toastAge_ += dt; sinceEdit_ += dt;
     jobs_.collect();
     net_.collect();
 
@@ -100,16 +100,13 @@ void App::tick(float dt, const Pad& pad) {
 
     if (screen_ == Screen::Browse) {
         sinceList_ += dt;
-        sinceAddress_ += dt;
-        if (source_ != Source::Online && sinceList_ > 1.0f && !listing_) refresh();
-        if (sinceAddress_ > 5) askAddress();
-        if (focusAge_ > 0.09f && listed_) { askPortrait(); describeFocus(); }
-        if (focusAge_ > 0.6f && listed_ && !loading_) sharpenPortrait();
+        // Files arrive in the inbox, and drives come and go. Other folders are only read once.
+        if ((source_ == Source::Inbox || source_ == Source::Usb) && sinceList_ > 1.0f && !listing_) refresh();
         if (gridHeld_ && clock_ - gridSince_ > 0.4) {  // slow to answer: don't show the last folder for long
             grid_.change(clock_, 0, 0, 0.2f);
             gridHeld_ = false;
         }
-        if (source_ == Source::Online && listed_ && selected_ / kCols + 3 > (int(list_.entries.size()) - 1) / kCols) askMore();
+        if (source_ == Source::Wallhaven && listed_ && selected_ / kCols + 3 > (int(list_.entries.size()) - 1) / kCols) askMore();
     }
     if (screen_ == Screen::Edit) renderView();
 
@@ -120,6 +117,7 @@ void App::tick(float dt, const Pad& pad) {
     towards(cursorIn_, panel_ == Panel::Draw, 0.15f);
     towards(sizeHeat_, penRow_ == 3, 0.14f);
     busyFor_ = loading_ || applying_ || reporting_ ? busyFor_ + dt : 0;
+    towards(openingIn_, screen_ == Screen::Browse && loading_ && busyFor_ > 0.25f, 0.15f);
     tabHeat_.step(int(source_), dt);
     tileHeat_.step(listed_ ? selected_ : -1, dt);
     rowHeat_.step(row_, dt);
@@ -128,12 +126,12 @@ void App::tick(float dt, const Pad& pad) {
     penHeat_.step(pen_, dt);
     colorHeat_.step(penColor_, dt);
     profileHeat_.step(profileFocus_, dt);
-    searchHeat_.step(searchIn_, dt);
-    searchX_.step(dt, 600); searchW_.step(dt, 600);
+    moreHeat_.step(moreRow_, dt);
     scroll_.step(dt, 260);
     ringX_.step(dt, 700); ringY_.step(dt, 700);
     tabX_.step(dt, 600); tabW_.step(dt, 600);
     profileY_.step(dt, 700); profileScroll_.step(dt, 400);
+    moreY_.to = float(moreRow_ * kMoreRowH); moreY_.step(dt, 700);
     rowY_.to = float(row_ * kRowH); rowY_.step(dt, 800);
     layerY_.to = float(layerRow_ * kRowH); layerY_.step(dt, 800);
     if (panel_ == Panel::Layers) stepList(dt);
@@ -144,17 +142,10 @@ void App::tick(float dt, const Pad& pad) {
     if (thumbs_.size() > 220) {  // forget the pictures not seen for longest
         std::vector<std::pair<uint64_t, std::string>> age;
         for (auto& t : thumbs_)
-            if (t.second.image || t.second.failed) age.push_back({t.second.used, t.first});
+            if (t.second.image || t.second.failed) age.push_back({*t.second.seen, t.first});
         std::sort(age.begin(), age.end());
         for (size_t i = 0; i < age.size() / 3; i++) thumbs_.erase(age[i].second);
     }
-}
-
-void App::askAddress() {
-    sinceAddress_ = 0;
-    if (!svc_.address) return;
-    auto got = std::make_shared<std::string>();
-    jobs_.post(true, [=] { *got = svc_.address(); }, [=] { address_ = *got; });
 }
 
 // ---- Browsing --------------------------------------------------------------
@@ -172,14 +163,17 @@ void App::go(Source s, const std::string& path) {
         gridHeld_ = true;
         gridSince_ = clock_;
     }
+    if (s != source_ && (s == Source::Usb || s == Source::Internal)) checkThumbs(s);
+    // What didn't open gets another chance.
+    for (auto t = thumbs_.begin(); t != thumbs_.end();) t = t->second.failed ? thumbs_.erase(t) : std::next(t);
     source_ = s;
     path_[int(s)] = path;
     list_ = Listing();
-    listed_ = false;
+    listed_ = listing_ = false;
     selected_ = 0;
     scroll_.jump(0);
-    visit_++;
-    if (s == Source::Online) {
+    if (s == Source::Wallhaven) {
+        look_++;
         list_.entries = found_;
         list_.readable = true;
         showList(true);
@@ -208,18 +202,29 @@ void App::goUp() {
 void App::refresh() {
     listing_ = true;
     sinceList_ = 0;
-    int visit = visit_;
-    Source s = source_;
-    std::string path = path_[int(s)];
+    const int look = ++look_;
+    const Source s = source_;
+    const std::string path = path_[int(s)];
+    const bool known = s == Source::Usb && listed_ && !path.empty();  // then it only matters whether the drive is still there
     auto result = std::make_shared<Listing>();
     auto l = lister_;
-    jobs_.post(true, [=] { Lock hold(l->mutex); *result = l->lister.list(s, path); },
-               [=] { listing_ = false; gotListing(visit, *result); });
+    jobs_.post(true, [=] {
+        Lock hold(l->mutex);
+        if (look == look_) *result = known ? l->lister.drivesFor(path) : l->lister.list(s, path);
+    }, [=] {
+        if (look != look_) return;  // the person has moved on
+        listing_ = false;
+        if (known) result->entries = list_.entries;
+        gotListing(*result);
+    });
 }
 
-void App::gotListing(int visit, const Listing& l) {
-    if (visit != visit_) { if (source_ != Source::Online) refresh(); return; }
+void App::gotListing(const Listing& l) {
     std::string& path = path_[int(source_)];
+    if (source_ == Source::Usb) {
+        if (l.drives != drives_) checkThumbs(source_);
+        drives_ = l.drives;
+    }
     if (!l.readable && !path.empty()) {
         if (source_ == Source::Usb) say("The USB drive was removed.");
         go(source_, "");
@@ -263,8 +268,6 @@ void App::showList(bool first) {
 }
 
 void App::focusChanged() {
-    focusAge_ = 0;
-    if (sharpStop_) *sharpStop_ = true;  // that one isn't wanted any more
     if (list_.entries.empty()) return;
     remembered_[std::to_string(int(source_)) + path_[int(source_)]] = list_.entries[size_t(selected_)].name;
     aimGrid();
@@ -273,7 +276,7 @@ void App::focusChanged() {
 // Where the focus ring and the scrolling should go.
 void App::aimGrid() {
     int col = selected_ % kCols, row = selected_ / kCols;
-    ringX_.to = float(kGridX + col * kPitch);
+    ringX_.to = float(kLeft_ + col * kPitch);
     ringY_.to = float(row * kPitch);
     int rows = (int(list_.entries.size()) + kCols - 1) / kCols;
     float want = scroll_.to;
@@ -292,7 +295,6 @@ void App::browseInput(uint32_t press) {
     int n = int(list_.entries.size()), before = selected_;
     if (press & kL1 && int(source_) > 0) { go(Source(int(source_) - 1), path_[int(source_) - 1]); return; }
     if (press & kR1 && int(source_) + 1 < int(Source::Count)) { go(Source(int(source_) + 1), path_[int(source_) + 1]); return; }
-    const bool online = source_ == Source::Online;
     if (n) {
         if (press & kLeft && selected_ % kCols) selected_--;
         if (press & kRight && selected_ % kCols < kCols - 1 && selected_ + 1 < n) selected_++;
@@ -304,13 +306,12 @@ void App::browseInput(uint32_t press) {
         if (selected_ != before) focusChanged();
         if (press & kCross) {
             const Entry e = list_.entries[size_t(selected_)];
-            if (e.folder) { go(source_, e.path); return; }
-            if (e.arriving) say("This picture is still being received.");
-            else openPicture(e);
+            if (e.folder) go(source_, e.path);
+            else if (!e.arriving) openPicture(e);
             return;
         }
     }
-    if (online && press & (n ? kSquare : kSquare | kCross)) {
+    if (source_ == Source::Wallhaven && press & (n ? kSquare : kSquare | kCross)) {
         keys_.open(words_);
         openSheet(Sheet::Keyboard);
         return;
@@ -320,76 +321,92 @@ void App::browseInput(uint32_t press) {
         else if (picking_) { picking_ = false; show(Screen::Edit); }
         return;
     }
-    if (press & kOptions) { openSheet(Sheet::More); reportText_.clear(); return; }
     if (picking_) return;
+    if (press & kOptions) { moreRow_ = 0; moreY_.jump(0); openSheet(Sheet::More); return; }
     if (press & kTriangle && profiles_.size() > 1) { openProfiles(); return; }
-    if (press & kSquare && profile()) {
-        if (profile()->canRestore) openSheet(Sheet::Restore);
-        else say("Nothing to restore: this profile still has its original avatar.");
-    }
+    if (press & kSquare && canDelete()) { doomed_ = *focused(); openSheet(Sheet::Delete); }
 }
 
-// ---- Searching online ------------------------------------------------------
+// Only in the inbox: that folder belongs to this app.
+bool App::canDelete() const {
+    const Entry* e = focused();
+    return source_ == Source::Inbox && !picking_ && e && !e->folder && !e->arriving;
+}
+
+void App::deletePicture() {
+    applying_ = true;
+    const std::string path = doomed_.path;
+    auto gone = std::make_shared<bool>(false);
+    jobs_.post(true, [=] { *gone = unlink(path.c_str()) == 0 || errno == ENOENT; }, [=] {
+        applying_ = false;
+        closeSheet();
+        if (!*gone) { say("This picture can't be deleted."); return; }
+        std::vector<Entry>& all = list_.entries;
+        const auto it = std::find_if(all.begin(), all.end(), [&](const Entry& e) { return e.path == path; });
+        if (it == all.end()) return;
+        // On to the next one, or the last.
+        grid_.change(clock_, 0, 0, 0.18f);
+        if (it - all.begin() < selected_) selected_--;
+        all.erase(it);
+        selected_ = std::clamp(selected_, 0, std::max(0, int(all.size()) - 1));
+        focusChanged();
+        refresh();  // a look from before still had it
+    });
+}
+
+// ---- Searching Wallhaven ---------------------------------------------------
 
 void App::search(const std::string& words) {
     words_ = words;
-    foundIn_ = searchIn_;
-    searched_ = true;
     ticket_++;
     found_.clear();
     searchProblem_.clear();
-    askService_ = foundIn_ ? int(Service::PsnAvatars) : 0;
     askPage_ = 1;
+    askAfter_ = 0;
     asking_ = false;
-    remembered_.erase(std::to_string(int(Source::Online)));
-    visit_++;  // thumbnails of the last search aren't needed any more
-    onlineChanged();
+    remembered_.erase(std::to_string(int(Source::Wallhaven)));
+    foundChanged();
     askMore();
 }
 
 void App::askMore() {
-    if (asking_ || !searched_ || !svc_.fetch || askService_ > int(foundIn_ ? Service::PsnAvatars : Service::Openverse)) return;
+    if (asking_ || !askPage_ || clock_ < askAfter_ || !svc_.fetch) return;
     asking_ = true;
     const int ticket = ticket_;
-    const Service s = Service(askService_);
     Request q;
-    q.url = searchUrl(s, words_, askPage_);
+    q.url = searchUrl(words_, askPage_);
     q.limit = 4u << 20;
     auto r = std::make_shared<Reply>();
     auto fetch = svc_.fetch;
-    net_.post(true, [=] { *r = fetch(q); }, [=] { gotAnswer(ticket, s, r); });
+    net_.post(true, [=] { *r = fetch(q); }, [=] { gotAnswer(ticket, r); });
 }
 
-void App::gotAnswer(int ticket, Service s, const std::shared_ptr<Reply>& r) {
+void App::gotAnswer(int ticket, const std::shared_ptr<Reply>& r) {
     if (ticket != ticket_) return;
     asking_ = false;
     std::vector<Found> got;
     bool more = false;
-    if (r->status != 200 || !readAnswer(s, std::string(r->body.begin(), r->body.end()), askPage_, got, more)) {
-        if (searchProblem_.empty()) searchProblem_ = r->status ? std::string(serviceName(s)) + " isn't answering right now. Try again in a minute." : r->problem;
-        got.clear();
+    if (r->status == 200 && readAnswer(std::string(r->body.begin(), r->body.end()), askPage_, got, more)) {
+        askPage_ = more && !got.empty() ? askPage_ + 1 : 0;
+    } else {
+        searchProblem_ = r->status ? "Wallhaven isn't answering. Try again in a minute." : r->problem;
+        if (found_.empty()) askPage_ = 0;
+        askAfter_ = clock_ + 20;  // the rest of the results can wait a little
     }
     for (Found& f : got) {
         if (std::any_of(found_.begin(), found_.end(), [&](const Entry& e) { return e.online->id == f.id; })) continue;
-        Entry e;
-        if (f.title.empty()) {  // some services name nothing
-            f.title = words_ + " " + std::to_string(found_.size() + 1);
-            f.title[0] = char(toupper(static_cast<unsigned char>(f.title[0])));
-        }
-        e.name = f.title;
+        Entry e;  // these pictures have no names
+        e.name = words_ + " " + std::to_string(found_.size() + 1);
+        e.name[0] = char(toupper(static_cast<unsigned char>(e.name[0])));
         e.path = f.full;
-        e.size = f.bytes;
         e.online = std::make_shared<Found>(std::move(f));
         found_.push_back(std::move(e));
     }
-    if (more && !got.empty()) askPage_++;
-    else { askService_++; askPage_ = 1; }
-    onlineChanged();
-    if (found_.size() < 12) askMore();  // little here: ask the next service too
+    foundChanged();
 }
 
-void App::onlineChanged() {
-    if (source_ != Source::Online) return;
+void App::foundChanged() {
+    if (source_ != Source::Wallhaven || (found_.empty() && list_.entries.empty())) return;
     const bool fresh = found_.empty() || list_.entries.empty();
     list_.entries = found_;
     if (fresh) { selected_ = 0; scroll_.jump(0); showList(true); }
@@ -410,88 +427,47 @@ static ImagePtr fetched(const std::function<Reply(const Request&)>& fetch, const
 }
 
 App::Thumb& App::thumb(const Entry& e) {
-    std::string key = keyOf(e);
+    const std::string key = keyOf(e);
     Thumb& t = thumbs_[key];
-    t.used = frame_;
-    if (!t.asked && !e.arriving) {
-        t.asked = true;
-        auto img = std::make_shared<ImagePtr>();
-        int visit = visit_;
-        auto skipped = std::make_shared<bool>(false);
-        std::string path = e.path;
-        FoundPtr online = e.online;
-        auto fetch = svc_.fetch;
-        (online ? net_ : jobs_).post(false, [=] {
-            if (visit != visit_) { *skipped = true; return; }  // the person has moved on
-            if (online) { *img = fetched(fetch, online->small, kTile, kTile); return; }
-            Image full;
-            if (decodeFile(path, 512, full) == DecodeError::None) *img = std::make_shared<Image>(coverCrop(full, kTile, kTile));
-        }, [=] {
-            auto it = thumbs_.find(key);
-            if (it == thumbs_.end()) return;
-            if (*skipped) { it->second.asked = false; return; }
-            it->second.failed = !*img;
-            it->second.image = *img;
-            it->second.born = clock_;
-        });
-    }
+    if (!t.seen) { t.source = source_; t.seen = std::make_shared<std::atomic<uint64_t>>(0); }
+    *t.seen = frame_.load();
+    if (t.asked || e.arriving) return t;
+    t.asked = true;
+    struct Made { ImagePtr image; int64_t size, modified; bool skipped = false, same = false; };
+    auto made = std::make_shared<Made>();
+    made->size = t.image ? t.size : -1;
+    made->modified = t.modified;
+    auto seen = t.seen;
+    const std::string path = e.path;
+    const FoundPtr online = e.online;
+    auto fetch = svc_.fetch;
+    (online ? net_ : jobs_).post(false, [=] {
+        if (*seen + 20 < frame_) { made->skipped = true; return; }  // out of sight again
+        if (online) { made->image = fetched(fetch, online->small, kTile, kTile); return; }
+        FileInfo now;
+        if (!fileInfo(path, now)) return;
+        made->same = made->size == int64_t(now.st_size) && made->modified == int64_t(now.st_mtime);
+        made->size = int64_t(now.st_size);
+        made->modified = int64_t(now.st_mtime);
+        Image full;
+        if (!made->same && decodeFile(path, 512, full) == DecodeError::None) made->image = std::make_shared<Image>(coverCrop(full, kTile, kTile));
+    }, [=] {
+        auto it = thumbs_.find(key);
+        if (it == thumbs_.end() || it->second.seen != seen || made->same) return;
+        Thumb& to = it->second;
+        if (made->skipped) { to.asked = false; return; }
+        to.image = made->image;
+        to.failed = !made->image;
+        to.size = made->size;
+        to.modified = made->modified;
+        to.born = clock_;
+    });
     return t;
 }
 
-// The large portrait tries on whatever has the focus.
-void App::askPortrait() {
-    const Entry* e = focused();
-    portraitBlank_ = e && !e->folder;
-    if (!e || e->folder || e->arriving) {
-        portraitWanted_.clear();
-        portrait_ = e && e->arriving ? nullptr : avatarOf(profile(), &Avatar::large);
-        return;
-    }
-    std::string key = keyOf(*e);
-    auto have = portraits_.find(key);
-    if (have != portraits_.end()) {
-        portrait_ = have->second;
-        return;
-    }
-    if (portraitWanted_ == key) return;
-    portraitWanted_ = key;
-    if (portraits_.size() > 16) portraits_.clear();
-    auto img = std::make_shared<ImagePtr>();
-    std::string path = e->path;
-    FoundPtr online = e->online;
-    auto fetch = svc_.fetch;
-    (online ? net_ : jobs_).post(true, [=] {
-        if (online) { *img = fetched(fetch, online->medium, kPortrait, kPortrait); return; }
-        Image full;
-        if (decodeFile(path, 1024, full) == DecodeError::None) *img = std::make_shared<Image>(coverCrop(full, kPortrait, kPortrait));
-    }, [=] { portraits_[key] = *img; });
-}
-
-// Some services' previews are small. Once the person stays on a picture, the
-// portrait gets the picture itself, which also makes opening it instant.
-void App::sharpenPortrait() {
-    const Entry* e = focused();
-    if (!e || !e->online || !e->online->rough || e->online->bytes > (8 << 20)) return;
-    const std::string key = keyOf(*e);
-    if (sharpWanted_ == key || !portraits_.count(key)) return;
-    sharpWanted_ = key;
-    sharpStop_ = std::make_shared<std::atomic<bool>>(false);
-    Request q;
-    q.url = e->online->full;
-    q.limit = 12u << 20;
-    q.stop = sharpStop_;
-    auto stop = sharpStop_;
-    auto fetch = svc_.fetch;
-    auto img = std::make_shared<ImagePtr>();
-    net_.post(true, [=] {
-        if (*stop) return;
-        const Reply r = fetch(q);
-        Image full;
-        if (r.status == 200 && !*stop && decodeMemory(r.body.data(), r.body.size(), 1024, full) == DecodeError::None) *img = std::make_shared<Image>(coverCrop(full, kPortrait, kPortrait));
-    }, [=] {
-        if (*img) portraits_[key] = *img;
-        else if (sharpWanted_ == key) sharpWanted_.clear();  // to be tried again
-    });
+// Their files may have changed since: look before showing them any longer.
+void App::checkThumbs(Source s) {
+    for (auto& t : thumbs_) if (t.second.source == s) t.second.asked = false;
 }
 
 // ---- Profiles --------------------------------------------------------------
@@ -517,7 +493,6 @@ void App::loadAvatar(const Profile& p) {
         if (!store_.currentAvatar(p, full)) return;
         a->small = std::make_shared<Image>(coverCrop(full, 80, 80));
         a->medium = std::make_shared<Image>(coverCrop(full, 260, 260));
-        a->large = std::make_shared<Image>(coverCrop(full, kPortrait, kPortrait));
     }, [=] { avatars_[p.id] = *a; });
 }
 
@@ -534,11 +509,6 @@ void App::openProfiles() {
         if (!avatars_.count(p.id)) loadAvatar(p);
 }
 
-bool App::cannotOpen(const Entry& e) const {
-    auto it = thumbs_.find(keyOf(e));
-    return !e.online && it != thumbs_.end() && it->second.failed;
-}
-
 void App::openPicture(const Entry& e) {
     if (!picking_ && picture_ && keyOf(e) == pictureKey_) {  // carry on where it was left
         panel_ = Panel::Main;
@@ -546,8 +516,7 @@ void App::openPicture(const Entry& e) {
         return;
     }
     loading_ = true;
-    if (sharpStop_) *sharpStop_ = true;  // it would be the same download twice
-    const int ticket = ++opening_;
+    const int ticket = ++openTicket_;
     openStop_ = std::make_shared<std::atomic<bool>>(false);
     openPercent_ = std::make_shared<std::atomic<int>>(-1);
     auto mips = std::make_shared<Mips>();
@@ -564,17 +533,16 @@ void App::openPicture(const Entry& e) {
         Image im;
         if (entry.online) {
             const Reply r = fetch(q);
-            if (r.status != 200) { *problem = r.status ? "This picture isn't available any more. Try another one." : r.problem; return; }
+            if (r.status != 200) { *problem = r.status ? "This picture isn't available any more." : r.problem; return; }
             *err = decodeMemory(r.body.data(), r.body.size(), 2048, im);
         } else {
             *err = decodeFile(entry.path, 2048, im);
         }
         if (*err == DecodeError::None) *mips = buildMips(im);
     }, [=] {
-        if (ticket != opening_) return;  // cancelled
+        if (ticket != openTicket_) return;  // cancelled
         loading_ = false;
-        const bool sony = entry.online && entry.online->id.compare(0, 4, "psn/") == 0;
-        if (!problem->empty()) { say(sony ? "This avatar is on PlayStation's own servers, and this PS4 can't reach them. Blocking updates can cause that." : *problem); return; }
+        if (!problem->empty()) { say(*problem); return; }
         if (*err != DecodeError::None) { say(describe(*err)); return; }
         gotPicture(entry, mips);
     });
@@ -582,9 +550,8 @@ void App::openPicture(const Entry& e) {
 
 void App::stopOpening() {
     if (openStop_) *openStop_ = true;
-    opening_++;
+    openTicket_++;
     loading_ = false;
-    if (const Entry* e = focused()) sharpWanted_ = keyOf(*e);  // not wanted for the portrait either
 }
 
 void App::preparePreview() {
@@ -614,7 +581,7 @@ void App::previewInput(uint32_t press) {
 }
 
 void App::applyAvatar() {
-    if (!profile()) { say("No profile was found on this console."); return; }
+    if (!profile()) { say("No profile found."); return; }
     applying_ = true;
     Profile p = *profile();
     auto pic = picture_;
@@ -624,7 +591,7 @@ void App::applyAvatar() {
         applying_ = false;
         applied_ = *err == StoreError::None;
         doneTitle_ = applied_ ? "Avatar set for " + p.name : "The avatar was not set";
-        doneText_ = applied_ ? "If your old avatar still shows, sign out of this profile and back in, or restart the PS4." : describe(*err);
+        doneText_ = applied_ ? "If the old one still shows, sign out and back in." : describe(*err);
         loadProfiles();
         show(Screen::Done);
     });
@@ -638,7 +605,7 @@ void App::restoreAvatar() {
         applying_ = false;
         closeSheet();
         loadProfiles();
-        say(*err == StoreError::None ? "Original avatar restored. Sign out and back in if it doesn't show." : describe(*err));
+        say(*err == StoreError::None ? "Original avatar restored." : describe(*err));
     });
 }
 
@@ -649,16 +616,20 @@ void App::aimProfiles(bool jump) {
     if (jump) { profileScroll_.jump(profileScroll_.to); profileY_.jump(profileY_.to); }
 }
 
+std::vector<App::More> App::moreRows() const {
+    std::vector<More> rows;
+    if (profile() && profile()->canRestore) rows.push_back(More::Restore);
+    if (svc_.menuReport) rows.push_back(More::Report);
+    return rows;
+}
+
 void App::sheetInput(uint32_t press) {
     if (applying_ || reporting_) return;
     if (sheet_ == Sheet::Keyboard) {
-        if (press & kL1) searchIn_ = 0;
-        if (press & kR1) searchIn_ = 1;
         const Keyboard::Result r = keys_.input(press);
         if (r == Keyboard::Result::Typing) return;
         closeSheet();
-        // There are few enough free PSN avatars to look through them all.
-        if (r == Keyboard::Result::Done && (searchIn_ || !keys_.trimmed().empty())) search(keys_.trimmed());
+        if (r == Keyboard::Result::Done && !keys_.trimmed().empty()) search(keys_.trimmed());
         return;
     }
     if (press & kCircle) { closeSheet(); return; }
@@ -667,22 +638,28 @@ void App::sheetInput(uint32_t press) {
             if (press & kUp && profileFocus_ > 0) profileFocus_--;
             if (press & kDown && profileFocus_ + 1 < int(profiles_.size())) profileFocus_++;
             aimProfiles(false);
-            if (press & kCross) { profileIndex_ = profileFocus_; closeSheet(); loadAvatar(*profile()); focusAge_ = 0; }
+            if (press & kCross) { profileIndex_ = profileFocus_; closeSheet(); loadAvatar(*profile()); }
             break;
+        case Sheet::More: {
+            const std::vector<More> rows = moreRows();
+            if (press & kUp && moreRow_ > 0) moreRow_--;
+            if (press & kDown && moreRow_ + 1 < int(rows.size())) moreRow_++;
+            if (!(press & kCross) || moreRow_ >= int(rows.size())) break;
+            if (rows[size_t(moreRow_)] == More::Restore) { openSheet(Sheet::Restore); break; }
+            reporting_ = true;
+            auto text = std::make_shared<std::string>();
+            jobs_.post(true, [=] { *text = svc_.menuReport(); }, [=] {
+                reporting_ = false;
+                closeSheet();
+                say(*text);
+            });
+            break;
+        }
         case Sheet::Restore:
             if (press & kCross) restoreAvatar();
             break;
-        case Sheet::More:
-            if (press & kCross && svc_.menuReport) {
-                reporting_ = true;
-                moreText_.change(clock_, 0, 0, 0.16f);
-                auto text = std::make_shared<std::string>();
-                jobs_.post(true, [=] { *text = svc_.menuReport(); }, [=] {
-                    reporting_ = false;
-                    reportText_ = *text;
-                    moreText_.change(clock_, 0, 0, 0.16f);
-                });
-            }
+        case Sheet::Delete:
+            if (press & kCross) deletePicture();
             break;
         case Sheet::Keyboard: case Sheet::None: break;
     }

@@ -13,16 +13,17 @@ constexpr Pixel kTungsten = 0xFFFFD27A;  // focus, and nothing else
 constexpr Pixel kInk = 0xFF14262A;       // text on tungsten
 
 constexpr int kLeft_ = 112, kRight_ = kScreenW - 112;
-constexpr int kPortrait = 480, kPortraitY = 236;
-constexpr int kCols = 4, kTile = 252, kGap = 32, kPitch = kTile + kGap;
-constexpr int kGridX = kRight_ - (kCols * kPitch - kGap), kGridY = 236, kGridH = 724;
+constexpr int kTabsY = 96;  // the middle of the row at the top
+constexpr int kCols = 6, kTile = 256, kGap = 32, kPitch = kTile + kGap;
+constexpr int kGridY = 236, kGridH = 724;
+static_assert(kLeft_ + kCols * kPitch - kGap == kRight_, "the pictures fill the width");
 constexpr int kFooterY = 1012;
 constexpr int kView = 760, kViewY = 180;
 constexpr int kPanelX = kLeft_ + kView + 96, kPanelW = kRight_ - kPanelX, kRowH = 60;
-constexpr int kProfileRowH = 112;
+constexpr int kProfileRowH = 112, kMoreRowH = 84;
 constexpr int kListRowH = 76, kListShown = 10;  // the list of layers
 
-constexpr const char* kVersion = "1.07";
+constexpr const char* kVersion = "1.08";
 
 enum class EditRow {
     Turn, Mirror, Brightness, Contrast, Saturation, BlackWhite, Shape, CutOut, Backdrop, Advanced,

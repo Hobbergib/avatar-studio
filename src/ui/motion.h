@@ -67,8 +67,7 @@ struct Hint { uint32_t button; std::string label; };
 // The row of button hints. Whatever stays the same stands still.
 class HintBar {
 public:
-    // Lays the hints out from x to the right, or, with `right`, ending at x.
-    void draw(Frame& f, double now, int x, int y, const std::vector<Hint>& want, bool right = false);
+    void draw(Frame& f, double now, int x, int y, const std::vector<Hint>& want);  // from x to the right
     void clear() { items_.clear(); last_ = -9; }
 private:
     struct Item { uint32_t button; float x, to, alpha; bool wanted; Words words; std::string label; };

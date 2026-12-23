@@ -14,6 +14,6 @@ DecodeError decodeFile(const std::string& path, int maxSide, Image& out);
 // A sentence for the person using the app.
 const char* describe(DecodeError e);
 
-bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t maxBytes);
+bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t maxBytes, bool* tooLarge = nullptr);
 
 }  // namespace av

@@ -91,7 +91,6 @@ int main() {
     auto* frame = new Frame(*fonts);
     s.user = uint32_t(user);
     s.millis = millis;
-    s.address = consoleAddress;
     s.fetch = fetchOnline;
     const std::string report = s.places.inbox + "/menu-report.txt";
     s.menuReport = [report] { return writeMenuReport(report); };

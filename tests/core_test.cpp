@@ -88,6 +88,13 @@ static void decoding() {
     }
     fails("empty.jpg", DecodeError::NotAnImage);
     fails("gone.jpg", DecodeError::CannotRead);
+    {  // Too large a file is told apart from one that can't be read.
+        std::vector<uint8_t> f;
+        bool tooLarge = false;
+        CHECK(!readFile(S + "/photo.jpg", f, 1000, &tooLarge) && tooLarge);
+        tooLarge = false;
+        CHECK(!readFile(S + "/gone.jpg", f, 1000, &tooLarge) && !tooLarge && !readFile(S, f, 1 << 20, &tooLarge) && !tooLarge);
+    }
     Image im;
     CHECK(decodeFile(S + "/bomb.png", 2048, im) != DecodeError::None);
     decodeFile(S + "/half.jpg", 2048, im);  // may show the top half; must not crash
@@ -356,7 +363,15 @@ static void listing() {
     CHECK(top.entries.size() == 1 && top.entries[0].name == "USB drive 2");
     auto pics = l.list(Source::Usb, r + "/mnt/usb1/pics");
     CHECK(pics.entries.size() == 3 && pics.entries[0].name == "cat.webp" && pics.entries[1].name == "img2.JPG" && pics.entries[2].name == "img10.jpg");
-    CHECK(!pics.entries[0].arriving);
+    // Outside the inbox nothing is asked about the single files.
+    for (const Entry& e : pics.entries) CHECK(!e.arriving && !e.folder && !e.size && !e.modified);
+    makeFolders(r + "/mnt/usb1/pics/Beach");
+    symlink("img2.JPG", (r + "/mnt/usb1/pics/linked.jpg").c_str());  // a kind the folder doesn't name: looked up
+    pics = l.list(Source::Usb, r + "/mnt/usb1/pics");
+    CHECK(pics.entries.size() == 5 && pics.entries[0].folder && pics.entries[0].name == "Beach" && pics.entries[4].name == "linked.jpg");
+    // Whether a folder's drive is still there, and how many there are.
+    CHECK(l.drivesFor(r + "/mnt/usb1/pics").readable && l.drivesFor(r + "/mnt/usb1/pics").drives == 1);
+    CHECK(!l.drivesFor(r + "/mnt/usb0/pics").readable && !l.drivesFor(r + "/mnt/usb5").readable);
     CHECK(!l.list(Source::Usb, r + "/mnt/usb5").readable);  // unplugged
     CHECK(!l.list(Source::Usb, r + "/mnt/usb0").readable);  // unplugged, but the console keeps the empty folder
     CHECK(l.list(Source::Usb, r + "/mnt/usb1").readable);
@@ -364,6 +379,8 @@ static void listing() {
 
     // An upload in progress.
     CHECK(l.list(Source::Inbox, "").entries.size() == 1);  // "backup" is hidden, "Trip" is not
+    put(r + "/inbox/Trip/dog.png", "four");
+    CHECK(l.list(Source::Inbox, r + "/inbox/Trip").entries.at(0).size == 4 && l.list(Source::Inbox, r + "/inbox/Trip").entries.at(0).modified > 0);
     std::string up = r + "/inbox/new.jpg";
     put(up, "");
     CHECK(l.list(Source::Inbox, "").entries.at(1).arriving);

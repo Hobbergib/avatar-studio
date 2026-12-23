@@ -1,5 +1,5 @@
-// What the picture services are asked, and how their answers are read.
-// The answers in tests/answers are made up, in the services' real format.
+// What Wallhaven is asked, and how its answers are read. The answer in
+// tests/answers is made up, in the real format.
 #include <fstream>
 #include <iterator>
 
@@ -31,86 +31,37 @@ static void json() {
 
 static void urls() {
     CHECK(urlEncode("caf\xC3\xA9 & 100%/x-y_z.~") == "caf%C3%A9%20%26%20100%25%2Fx-y_z.~");
-    const std::string w = searchUrl(Service::Wallhaven, "red panda", 3);
+    const std::string w = searchUrl("red panda", 3);
     CHECK(w.find("https://wallhaven.cc/api/v1/search?") == 0 && w.find("q=red%20panda") != std::string::npos && w.find("page=3") != std::string::npos);
     CHECK(w.find("purity=100") != std::string::npos);  // safe for work only
-    const std::string c = searchUrl(Service::Commons, "a b", 2);
-    CHECK(c.find("https://commons.wikimedia.org/w/api.php?") == 0 && c.find("a%20b") != std::string::npos && c.find("gsroffset=20") != std::string::npos);
-    CHECK(searchUrl(Service::Openverse, "x", 1).find("https://api.openverse.org/v1/images/?") == 0);
-    const std::string p = searchUrl(Service::PsnAvatars, "god of war", 1);
-    CHECK(p.find("https://psnavatar.com/gallery?") == 0 && p.find("god%20of%20war") != std::string::npos);
-    CHECK(p.find("pricePreset=free") != std::string::npos && p.find("pageNumber=0") != std::string::npos);
-    for (Service s : {Service::Wallhaven, Service::Commons, Service::Openverse, Service::PsnAvatars}) CHECK(serviceName(s)[0]);
 }
 
 static void answers(const std::string& dir) {
+    const std::string whole = load(dir + "/wallhaven.json");
     std::vector<Found> f;
     bool more = false;
-    CHECK(readAnswer(Service::Wallhaven, load(dir + "/wallhaven.json"), 1, f, more));
+    CHECK(readAnswer(whole, 1, f, more));
     CHECK(more && f.size() == 2);  // the "sketchy" one is left out
     if (f.size() == 2) {
         CHECK(f[0].full == "https://w.wallhaven.cc/full/ab/wallhaven-ab12cd.png" && f[0].small == "https://th.wallhaven.cc/lg/ab/ab12cd.jpg");
-        CHECK(f[0].w == 1920 && f[0].h == 1080 && f[0].bytes == 1363876 && f[0].credit == "Wallhaven");
-        CHECK(f[0].id != f[1].id && f[0].title.empty());
+        CHECK(f[0].id != f[1].id && !f[0].id.empty());
     }
     f.clear();
-    CHECK(readAnswer(Service::Wallhaven, load(dir + "/wallhaven.json"), 4, f, more) && !more);
-
-    f.clear();
-    CHECK(readAnswer(Service::Commons, load(dir + "/commons.json"), 1, f, more));
-    CHECK(more && f.size() == 3);
-    if (f.size() == 3) {
-        CHECK(f[0].title == "Cat on a wall (caf\xC3\xA9)");  // best match first
-        CHECK(f[0].credit == "Jo & Example, CC BY-SA 4.0, Wikimedia Commons");
-        CHECK(f[0].small == "https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Cat_on_a_wall.jpg/330px-Cat_on_a_wall.jpg");
-        CHECK(f[0].medium == "https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Cat_on_a_wall.jpg/960px-Cat_on_a_wall.jpg");
-        CHECK(f[0].full == "https://upload.wikimedia.org/wikipedia/commons/a/aa/Cat_on_a_wall.jpg" && f[0].bytes == 2400000);
-        // A format the app can't open, or a huge file: a large copy instead.
-        CHECK(f[1].full == "https://upload.wikimedia.org/wikipedia/commons/thumb/b/bb/Second_result.tif/lossy-page1-1920px-Second_result.tif.jpg" && f[1].bytes == 0);
-        CHECK(f[2].full.find("/960px-Drawing.svg.png") != std::string::npos || f[2].full.find("/1920px-Drawing.svg.png") != std::string::npos);
-        CHECK(f[2].credit == "Wikimedia Commons");
-    }
-
-    f.clear();
-    CHECK(readAnswer(Service::Openverse, load(dir + "/openverse.json"), 1, f, more));
-    CHECK(more && f.size() == 1);  // the "mature" one is left out
-    if (!f.empty()) {
-        CHECK(f[0].title == "Sleepy cat" && f[0].credit == "A. Person, CC BY-SA 2.0, Openverse");
-        CHECK(f[0].small == "https://api.openverse.org/v1/images/11111111-2222-3333-4444-555555555555/thumb/" && f[0].full == "https://live.staticflickr.com/1/1_b.jpg");
-    }
-
-    f.clear();
-    CHECK(readAnswer(Service::PsnAvatars, load(dir + "/psnavatar.html"), 1, f, more));
-    CHECK(more && f.size() == 1);  // not the paid one, nor the one from somewhere else
-    if (!f.empty()) {
-        CHECK(f[0].title == "Example Hero\xE2\x84\xA2 & Friends Avatar");
-        CHECK(f[0].full == "https://apollo2.dl.playstation.net/cdn/XX0000/TEST00001_00/one.png" && f[0].small == f[0].full);
-        CHECK(f[0].credit == "Free on PlayStation Store, found by psnavatar.com");
-    }
-
+    CHECK(readAnswer(whole, 4, f, more) && !more);
     // Anything that isn't an answer is refused.
-    for (Service s : {Service::Wallhaven, Service::Commons, Service::Openverse, Service::PsnAvatars})
-        for (const char* bad : {"", "<html>Just a moment...</html>", "{\"error\":\"no\"}", "[]", "{\"detail\":\"Request was throttled.\"}"}) {
-            f.clear();
-            CHECK(!readAnswer(s, bad, 1, f, more) && f.empty());
-        }
+    for (const char* bad : {"", "<html>Just a moment...</html>", "{\"error\":\"no\"}", "[]", "{\"detail\":\"Request was throttled.\"}"}) {
+        f.clear();
+        CHECK(!readAnswer(bad, 1, f, more) && f.empty() && !more);
+    }
     // No results is an answer too.
-    f.clear();
-    CHECK(readAnswer(Service::Wallhaven, "{\"data\":[],\"meta\":{\"current_page\":1,\"last_page\":1}}", 1, f, more) && f.empty() && !more);
-    CHECK(readAnswer(Service::Commons, "{\"batchcomplete\":true}", 1, f, more) && f.empty() && !more);
-    CHECK(readAnswer(Service::Openverse, "{\"result_count\":0,\"page_count\":0,\"results\":[]}", 1, f, more) && f.empty() && !more);
-    CHECK(readAnswer(Service::PsnAvatars, "<html><div id=\"avatar-grid\" class=\"grid\"></div></html>", 1, f, more) && f.empty() && !more);
-
+    CHECK(readAnswer("{\"data\":[],\"meta\":{\"current_page\":1,\"last_page\":1}}", 1, f, more) && f.empty() && !more);
     // Damaged answers must not crash.
-    for (const char* name : {"/wallhaven.json", "/commons.json", "/openverse.json", "/psnavatar.html"}) {
-        const std::string whole = load(dir + name);
-        srand(5);
-        for (int i = 0; i < 400; i++) {
-            std::string s = whole.substr(0, size_t(rand()) % whole.size());
-            for (int k = 0; k < 6 && !s.empty(); k++) s[size_t(rand()) % s.size()] = char(rand());
-            for (int k = 0; k < int(Service::Count); k++) readAnswer(Service(k), s, 1, f, more);
-            f.clear();
-        }
+    srand(5);
+    for (int i = 0; i < 400; i++) {
+        std::string s = whole.substr(0, size_t(rand()) % whole.size());
+        for (int k = 0; k < 6 && !s.empty(); k++) s[size_t(rand()) % s.size()] = char(rand());
+        readAnswer(s, 1, f, more);
+        f.clear();
     }
 }
 

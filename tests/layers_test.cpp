@@ -1,4 +1,5 @@
 // Stickers, drawings, backgrounds behind the picture, and their order.
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -218,7 +219,122 @@ static void agreeing() {
     CHECK(small.w == 56 && small.h == 56 && alphaOf(small.row(28)[28]) == 255 && alphaOf(small.row(1)[28]) == 0);
 }
 
+// The picture as it hangs on the wall: turned, then mirrored.
+static Image hung(Image p, int turns, bool mirror) {
+    for (; turns > 0; turns--) {
+        Image q(p.h, p.w);
+        for (int y = 0; y < p.h; y++) for (int x = 0; x < p.w; x++) q.row(x)[p.h - 1 - y] = p.row(y)[x];
+        p = std::move(q);
+    }
+    if (mirror) for (int y = 0; y < p.h; y++) std::reverse(p.row(y), p.row(y) + p.w);
+    return p;
+}
+// What one output pixel covers, averaged to the letter.
+static Pixel covered(const Image& p, double x, double y, double wide) {
+    double sum[4] = {};
+    for (int yy = std::max(0, int(y)); yy < std::min<double>(p.h, y + wide); yy++)
+        for (int xx = std::max(0, int(x)); xx < std::min<double>(p.w, x + wide); xx++) {
+            const double k = (std::min<double>(xx + 1, x + wide) - std::max<double>(xx, x)) * (std::min<double>(yy + 1, y + wide) - std::max<double>(yy, y)) / (wide * wide);
+            const Pixel q = p.row(yy)[xx];
+            for (int c = 0; c < 4; c++) sum[c] += k * (q >> c * 8 & 255);
+        }
+    return argb(int(sum[3] + 0.5), int(sum[2] + 0.5), int(sum[1] + 0.5), int(sum[0] + 0.5));
+}
+static int apart(Pixel a, Pixel b) {
+    int most = 0;
+    for (int c = 0; c < 32; c += 8) most = std::max(most, abs(int(a >> c & 255) - int(b >> c & 255)));
+    return most;
+}
+
+// Fine detail has to melt into even tones when a picture is shown smaller,
+// however much smaller. Left over, it is what makes a picture look grainy.
+static void smooth() {
+    unsigned r = 3;
+    const auto noise = [&](int w, int h) {  // one pixel fine
+        Image i(w, h);
+        for (Pixel& p : i.px) { const int v = 96 + int(rand_r(&r) % 64); p = argb(255, v, 255 - v, v / 2); }
+        return i;
+    };
+    {  // Down to half the size, everything a pixel covers counts for exactly its share.
+        const Image photo = noise(500, 400);
+        const Mips m = buildMips(photo);
+        for (int turns = 0; turns < 4; turns++)
+            for (bool mirror : {false, true})
+                for (const double k : {1.05, 1.42, 1.98}) {
+                    Edit e;
+                    e.turns = turns; e.mirror = mirror; e.zoom = 1.3; e.cx = 0.47; e.cy = 0.53;
+                    clampView(m, e);
+                    const Image seen = hung(photo, turns, mirror);
+                    const double side = 400 / e.zoom;
+                    const int size = int(side / k);
+                    const std::vector<Pixel> v = view(m, e, size);
+                    int most = 0;
+                    for (int y = 0; y < size; y++)
+                        for (int x = 0; x < size; x++)
+                            most = std::max(most, apart(v[size_t(y * size + x)], covered(seen, e.cx * seen.w + (double(x) / size - 0.5) * side, e.cy * seen.h + (double(y) / size - 0.5) * side, side / size)));
+                    if (most > 2) printf("  turned %d, %s, reduced %.2f times: off by %d\n", turns, mirror ? "mirrored" : "plain", k, most);
+                    CHECK(most <= 2);
+                }
+    }
+    const int side = 1536;
+    const Mips m = buildMips(noise(side, side));
+    const auto rough = [&](const Mips& of, const Edit& e, int size) {  // how much neighbours differ
+        const std::vector<Pixel> v = view(of, e, size);
+        double sum = 0;
+        for (int y = 8; y < size - 8; y++) for (int x = 8; x < size - 8; x++) sum += abs(greenOf(v[size_t(y * size + x)]) - greenOf(v[size_t(y * size + x + 1)]));
+        return sum / ((size - 16) * (size - 16));
+    };
+    Edit whole;
+    const double full = rough(m, whole, side);  // as it is
+    CHECK(full > 18);
+    // Shown at 1/k of its size, the average over k x k source pixels varies 1/k as much.
+    const auto fits = [&](const char* what, double got, double k) {
+        got /= full / k;
+        const bool ok = got < 1.05 && got > 0.45;
+        if (!ok) printf("  %s, reduced %.2f times: %.2f of the detail that belongs there\n", what, k, got);
+        return ok;
+    };
+    for (const double k : {1.25, 1.42, 1.6, 1.8, 1.95, 2.4, 2.8, 3.6}) CHECK(fits("picture", rough(m, whole, int(side / k)), k));
+    // The same for a sticker, also at an angle.
+    Edit s;
+    s.layers = {sticker(std::make_shared<Mips>(m), 0.5, 0.5, 1.5)};
+    const Mips grey = *plain(100, 100, 0xFF808080);
+    for (const double angle : {0.0, 7.0, 45.0, 90.0}) {
+        s.layers[0].angle = angle;
+        for (const double k : {1.42, 1.8, 2.8}) CHECK(fits("sticker", rough(grey, s, int(side / k / 1.5)), k));
+    }
+    // Flat areas stay exactly what they are, at every size and up to the rim.
+    const auto flat = plain(1111, 777, 0xFF4080C0);
+    for (int size : {2000, 900, 777, 760, 700, 500, 380, 300, 90, 20}) for (Pixel p : view(*flat, whole, size)) if (p != 0xFF4080C0) { CHECK(!"flat"); break; }
+}
+
+// Drawn at half the size while it moves, and enlarged without steps.
+static void enlarging() {
+    const int side = 24;
+    std::vector<Pixel> in(size_t(side) * side), out(size_t(side) * side * 4);
+    unsigned r = 9;
+    for (Pixel& p : in) p = argb(255, int(rand_r(&r) % 256), int(rand_r(&r) % 256), int(rand_r(&r) % 256));
+    enlarge(in.data(), side, 0, 14, out.data());  // in two parts, as several threads do
+    enlarge(in.data(), side, 14, side * 2, out.data());
+    const auto from = [&](int x, int y) { return in[size_t(std::clamp(y, 0, side - 1) * side + std::clamp(x, 0, side - 1))]; };
+    int most = 0;
+    for (int y = 0; y < side * 2; y++)
+        for (int x = 0; x < side * 2; x++) {
+            const int u = x / 2, v = y / 2, l = x % 2 ? u + 1 : u - 1, t = y % 2 ? v + 1 : v - 1;
+            for (int c = 0; c < 32; c += 8) {
+                const auto of = [&](int xx, int yy) { return double(from(xx, yy) >> c & 255); };
+                most = std::max(most, int(std::fabs((of(u, v) * 9 + of(l, v) * 3 + of(u, t) * 3 + of(l, t)) / 16 - double(out[size_t(y * side * 2 + x)] >> c & 255)) + 0.5));
+            }
+        }
+    CHECK(most <= 2);
+    std::fill(in.begin(), in.end(), 0xFF336699);
+    enlarge(in.data(), side, 0, side * 2, out.data());
+    CHECK(out == std::vector<Pixel>(out.size(), 0xFF336699));
+}
+
 int main() {
+    smooth();
+    enlarging();
     stacking();
     behind();
     drawing();

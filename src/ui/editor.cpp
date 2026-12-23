@@ -86,7 +86,7 @@ void App::pushUndo(bool burst) {
 }
 
 void App::undo() {
-    if (undo_.empty()) { say("Nothing to undo."); return; }
+    if (undo_.empty()) return;
     const Edit was = edit_;
     edit_ = undo_.back();
     undo_.pop_back();
@@ -138,7 +138,7 @@ void App::mainInput(uint32_t press) {
         case EditRow::Advanced: setAdvanced(!advanced_); break;
         case EditRow::Draw: openPanel(Panel::Draw, 1); break;
         case EditRow::Sticker:
-            if (edit_.layers.size() >= kMostLayers) { say("That's as many layers as fit. Remove one first."); break; }
+            if (edit_.layers.size() >= kMostLayers) { say("No room for more layers."); break; }
             picking_ = true;
             show(Screen::Browse);
             break;
@@ -307,7 +307,7 @@ void App::useCut(int id, const MipsPtr& whole, const MipsPtr& cut) {
 
 void App::toggleCut(int id) {
     if (cutting_) {
-        if (cutLayer_ == id) { stopCutting(); say("Stopped. The background is still there."); }
+        if (cutLayer_ == id) stopCutting();
         else say("Another background is still being removed.");
         return;
     }
@@ -338,8 +338,8 @@ void App::toggleCut(int id) {
     }, [=] {
         if (ticket != cutTicket_) return;
         cutting_ = false;
-        if (*ok == CutError::NothingFound) { say("No clear subject was found in this picture, so nothing was removed."); return; }
-        if (*ok != CutError::None) { say("The background could not be removed."); return; }
+        if (*ok == CutError::NothingFound) { say("No clear subject found."); return; }
+        if (*ok != CutError::None) { say("The background can't be removed."); return; }
         cuts_.push_back({whole, cut});
         useCut(id, whole, cut);
         saveCut(name, image);
@@ -381,8 +381,7 @@ void App::saveCut(const std::string& name, const std::shared_ptr<Image>& image) 
             return;
         }
     }, [=] {
-        say(file->empty() ? "Background removed. The copy without it could not be saved; the storage may be full."
-                          : "Background removed. A see-through copy is in the Inbox: " + *file);
+        say(file->empty() ? "The copy without its background can't be saved." : "Saved to the Inbox as " + *file);
     });
 }
 
@@ -454,10 +453,7 @@ void App::layersInput(uint32_t press) {
     if (press & kDown && place > 0) chosen_ = idAt(place - 1);
     if (press & kR1) moveInStack(chosen_, 1);
     if (press & kL1) moveInStack(chosen_, -1);
-    if (press & kTriangle) {
-        if (chosen_) removeLayer(chosen_);
-        else say("This is the main picture. Go back to choose another one.");
-    }
+    if (press & kTriangle && chosen_) removeLayer(chosen_);
     if (press & kCircle) openPanel(Panel::Main, -1);
     else if (press & kCross) {
         layerFrom_ = Panel::Layers;
@@ -571,8 +567,8 @@ void App::penInput(uint32_t press, const Pad& pad, float dt) {
             const int front = idAt(stackSize() - 1);
             Layer* l = nullptr;
             for (Layer& q : edit_.layers) if (q.id == front && untouched(q)) l = &q;
-            if (!l && Pen(pen_) == Pen::Eraser) { say("Nothing to rub out: the eraser works on what you have drawn."); penReady_ = false; return; }
-            if (!l && edit_.layers.size() >= kMostLayers) { say("That's as many layers as fit. Remove one first."); penReady_ = false; return; }
+            if (!l && Pen(pen_) == Pen::Eraser) { say("Nothing to rub out yet."); penReady_ = false; return; }
+            if (!l && edit_.layers.size() >= kMostLayers) { say("No room for more layers."); penReady_ = false; return; }
             pushUndo(false);
             sinceEdit_ = 9;
             if (!l) {
@@ -648,13 +644,8 @@ void App::renderView() {
         pool_.run(kBands, [&](int i) {
             const int a = kHalf * i / kBands, b = kHalf * (i + 1) / kBands;
             renderEditing(*picture_, edit_, kHalf, {0, a, kHalf, b - a}, half_.data() + size_t(a) * kHalf, kHalf);
-            for (int y = a; y < b; y++) {
-                const Pixel* s = half_.data() + size_t(y) * kHalf;
-                Pixel* d = v->row(y * 2);
-                for (int x = 0; x < kHalf; x++) d[x * 2] = d[x * 2 + 1] = s[x];
-                memcpy(d + kView, d, kView * sizeof(Pixel));
-            }
         });
+        pool_.run(kBands, [&](int i) { enlarge(half_.data(), kHalf, kView * i / kBands, kView * (i + 1) / kBands, v->px.data()); });
     } else {
         const double start = svc_.millis();
         render({0, 0, kView, kView});

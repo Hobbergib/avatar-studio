@@ -67,7 +67,15 @@ bool looksLikePicture(const std::string& name) {
     return false;
 }
 
-Listing Lister::listFolder(const std::string& path, bool newestFirst) {
+std::string folderName(const Places& p, const std::string& path) {
+    if (path == p.data) return "Data folder";
+    if (path == p.screenshots) return "Screenshots";
+    const size_t n = p.usbPrefix.size();
+    if (path.size() == n + 1 && path.compare(0, n, p.usbPrefix) == 0) return "USB drive " + std::to_string(path[n] - '0' + 1);
+    return path.substr(path.rfind('/') + 1);
+}
+
+Listing Lister::listFolder(const std::string& path, bool watched, bool newestFirst) {
     Listing out;
     DIR* d = opendir(path.c_str());
     if (!d) return out;
@@ -81,13 +89,20 @@ Listing Lister::listFolder(const std::string& path, bool newestFirst) {
         Entry x;
         x.name = name;
         x.path = path + (path.back() == '/' ? "" : "/") + name;
+        if (!watched && (e->d_type == DT_DIR || e->d_type == DT_REG)) {
+            x.folder = e->d_type == DT_DIR;
+            if (x.folder || looksLikePicture(name)) out.entries.push_back(std::move(x));
+            continue;
+        }
         FileInfo st;
         if (!fileInfo(x.path, st)) continue;
         x.folder = S_ISDIR(st.st_mode);
-        x.size = x.folder ? 0 : int64_t(st.st_size);
-        x.modified = int64_t(st.st_mtime);
-        if (!x.folder) {
-            if (!S_ISREG(st.st_mode) || !looksLikePicture(name)) continue;
+        if (!x.folder && (!S_ISREG(st.st_mode) || !looksLikePicture(name))) continue;
+        if (watched) {
+            x.size = x.folder ? 0 : int64_t(st.st_size);
+            x.modified = int64_t(st.st_mtime);
+        }
+        if (watched && !x.folder) {
             now[name] = {x.size, x.modified};
             auto old = seen_.find(name);
             bool steady = sameFolder && old != seen_.end() && old->second.size == x.size && old->second.modified == x.modified;
@@ -108,32 +123,45 @@ Listing Lister::listFolder(const std::string& path, bool newestFirst) {
     return out;
 }
 
+Listing Lister::drivesFor(const std::string& path) {
+    Listing l;
+    for (int i = 0; i < 8; i++) {
+        const std::string drive = places_.usbPrefix + std::to_string(i);
+        if (!usbPresent(drive, places_.usbParent)) continue;
+        l.drives++;
+        if (path.compare(0, drive.size(), drive) == 0) l.readable = true;
+        Entry e;
+        e.name = folderName(places_, drive);
+        e.path = drive;
+        e.folder = true;
+        l.entries.push_back(e);
+    }
+    return l;
+}
+
 Listing Lister::list(Source s, const std::string& path) {
-    std::vector<int> drives;
-    if (s == Source::Usb)
-        for (int i = 0; i < 8; i++)
-            if (usbPresent(places_.usbPrefix + std::to_string(i), places_.usbParent)) drives.push_back(i);
     if (!path.empty()) {
-        Listing l = listFolder(path, path == places_.inbox);
+        Listing l;
+        if (s == Source::Usb) {
+            l = drivesFor(path);
+            l.entries.clear();
+            if (!l.readable) return l;  // pulled out, though its empty folder may still be there
+        }
+        const int drives = l.drives;
+        l = listFolder(path, s == Source::Inbox, path == places_.inbox);
+        l.drives = drives;
         if (path == places_.inbox) {  // our own backups live here; they aren't pictures to pick
             l.entries.erase(std::remove_if(l.entries.begin(), l.entries.end(),
                                            [](const Entry& e) { return e.folder && e.name == "backup"; }),
                             l.entries.end());
         }
-        l.drives = int(drives.size());
-        if (s == Source::Usb && std::none_of(drives.begin(), drives.end(), [&](int i) {
-                const std::string drive = places_.usbPrefix + std::to_string(i);
-                return path.compare(0, drive.size(), drive) == 0;
-            })) {  // pulled out, though its empty folder may still be there
-            l.entries.clear();
-            l.readable = false;
-        }
         return l;
     }
     Listing l;
-    auto add = [&](const std::string& name, const std::string& p) {
+    auto add = [&](const std::string& p) {
+        if (!isFolder(p)) return;
         Entry e;
-        e.name = name;
+        e.name = folderName(places_, p);
         e.path = p;
         e.folder = true;
         l.entries.push_back(e);
@@ -141,16 +169,15 @@ Listing Lister::list(Source s, const std::string& path) {
     switch (s) {
         case Source::Inbox: return list(s, places_.inbox);
         case Source::Usb:
+            l = drivesFor("");
             l.readable = true;
-            l.drives = int(drives.size());
-            for (int i : drives) add("USB drive " + std::to_string(i + 1), places_.usbPrefix + std::to_string(i));
             break;
         case Source::Internal:
             l.readable = true;
-            if (isFolder(places_.data)) add("Data folder", places_.data);
-            if (isFolder(places_.screenshots)) add("Screenshots", places_.screenshots);
+            add(places_.data);
+            add(places_.screenshots);
             break;
-        case Source::Online: case Source::Count: break;  // not files
+        case Source::Wallhaven: case Source::Count: break;  // not files
     }
     return l;
 }

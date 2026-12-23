@@ -124,7 +124,7 @@ std::string writeMenuReport(const std::string& file) {
     if (f >= 0) saved = close(f) == 0 && saved;
     if (!saved) return "The report could not be saved to " + file + ". Free some space and try again.";
     if (!read) return "Saved to " + file + ", but the menu files could not be read on this PS4.";
-    return "Saved to " + file + ". Copy it to your computer by FTP.";
+    return "Saved to " + file;
 }
 
 }  // namespace av

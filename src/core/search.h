@@ -1,4 +1,4 @@
-// Finding pictures online: what to ask each service, and what its answers mean.
+// Finding pictures on Wallhaven: what to ask it, and what its answers mean.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -10,26 +10,17 @@
 namespace av {
 
 struct Found {
-    std::string id;      // unique across services
-    std::string title;
-    std::string small;   // addresses: for the grid,
-    std::string medium;  // for a closer look,
-    std::string full;    // and the picture itself
-    std::string credit;  // who made it, under which licence, and where it is from
-    bool rough = false;  // `medium` is too small to fill the portrait
-    int w = 0, h = 0;
-    int64_t bytes = 0;   // 0 when the service doesn't say
+    std::string id;
+    std::string small;  // where the copy for the grid is,
+    std::string full;   // and the picture itself
 };
 using FoundPtr = std::shared_ptr<const Found>;
 
-enum class Service { Wallhaven, Commons, Openverse, PsnAvatars, Count };
-const char* serviceName(Service s);
-std::string searchUrl(Service s, const std::string& words, int page);  // pages count from 1
+std::string searchUrl(const std::string& words, int page);  // pages count from 1
 // False when it isn't an answer to a search. `more`: there is another page.
-bool readAnswer(Service s, const std::string& body, int page, std::vector<Found>& out, bool& more);
+bool readAnswer(const std::string& body, int page, std::vector<Found>& out, bool& more);
 
 std::string urlEncode(const std::string& s);
-std::string plainText(const std::string& html);  // without tags and entities
 
 // Fetching. The app only knows this much about the network.
 struct Request {

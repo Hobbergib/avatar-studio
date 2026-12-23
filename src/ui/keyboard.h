@@ -11,7 +11,7 @@ public:
     void open(const std::string& text);
     Result input(uint32_t press);
     void step(float dt);
-    void draw(Frame& f, int x, int y, const char* hint);  // kWidth wide, kHeight high
+    void draw(Frame& f, int x, int y);  // kWidth wide, kHeight high
     const std::string& text() const { return text_; }
     std::string trimmed() const;
 

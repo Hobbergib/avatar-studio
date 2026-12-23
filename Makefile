@@ -103,17 +103,17 @@ $(FAKE)/%.S.o: %.S $(wildcard assets/*)
 	@mkdir -p $(@D)
 	@clang -c $< -o $@
 $(FAKE)/ps4_test: $(call obj,$(FAKE),$(FAKE_SRC)) $(LIBS_H) $(call obj,$(HOST),$(TLS))
-	@clang++ $^ -o $@ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free -lpthread -lm
+	@clang++ $^ -o $@ -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=open,--wrap=opendir -lpthread -lm
 test-ps4: $(FAKE)/ps4_test $(BUILD)/samples/.done
 	@rm -rf $(FAKE_DIR) && mkdir -p $(FAKE_DIR) $(BUILD)/shots-ps4
-	@$(FAKE)/ps4_test $(PHOTOS)/$(if $(wildcard $(PHOTOS)/p01.jpg),p01.jpg,photo.jpg) $(BUILD)/shots-ps4 tests/web_server.py
+	@$(FAKE)/ps4_test $(PHOTOS)/$(if $(wildcard $(PHOTOS)/p01.jpg),p01.jpg,photo.jpg) $(BUILD)/shots-ps4 tests/web_server.py $(BUILD)/samples/screenshot.jpg
 .PHONY: test-ps4
 test: $(addprefix test-,$(SUITES)) test-layers test-search test-cutout test-web $(addprefix test-,$(APPS)) test-ps4
 
 # ---- PS4 -------------------------------------------------------------------
 
 TITLE      := Avatar Studio
-VERSION    := 1.07
+VERSION    := 1.08
 TITLE_ID   := AVST00001
 CONTENT_ID := IV0000-$(TITLE_ID)_00-AVATARSTUDIO0000
 
