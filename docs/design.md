@@ -1,8 +1,8 @@
 # How Avatar Studio is designed
 
-**Why:** change a PS4 profile picture from the couch, with any image, without a computer.
-**Target:** firmware 14.02 with GoldHEN, as one installable package.
-**Order of importance:** leaves the PS4's system alone, never loses the original avatar, looks clean, says little.
+- **Why:** change a PS4 profile picture from the couch, with any image, without a computer.
+- **Target:** firmware 14.02 with GoldHEN, as one installable package.
+- **Order of importance:** leaves the PS4's system alone, never loses the original avatar, looks clean, says little.
 
 ## How it works
 
