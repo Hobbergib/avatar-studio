@@ -114,6 +114,16 @@ int main(int argc, char** argv) {
         r.press(kCross, false);
         CHECK(!edit().cut);
     }
+    // Starting over stops it as well, also when nothing else was changed.
+    const Edit start = edit();
+    for (int more = 0; more < 2; more++) {
+        if (more) { row(EditRow::Turn); r.press(kRight); row(EditRow::CutOut); }
+        r.press(kCross, false);
+        for (int k = 0; k < 5; k++) { r.step(); usleep(10000); }
+        CHECK(!r.app->idle());
+        r.press(kTriangle);
+        CHECK(edit() == start);
+    }
     r.press(kCross);
     CHECK(edit().cut != nullptr);
     r.press(kCross);

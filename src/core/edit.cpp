@@ -67,9 +67,9 @@ void clampView(const Mips& m, Edit& e) {
     e.zoom = std::clamp(e.zoom, minZoom(m) * (loose ? 0.35 : 1), kMaxZoom);
     double half = cropSide(m, e) / 2;
     auto axis = [&](double c, double len) {
-        if (loose) return std::clamp(c, 0.5 - half / len * 0.98, 0.5 + half / len * 0.98);
-        double a = half / len, b = 1 - half / len;
-        return std::clamp(c, std::min(a, b), std::max(a, b));
+        double a = half / len, b = 1 - half / len, from = std::min(a, b), to = std::max(a, b);
+        if (loose) { from = std::min(from, 0.5 - a * 0.98); to = std::max(to, 0.5 + a * 0.98); }
+        return std::clamp(c, from, to);
     };
     e.cx = axis(e.cx, shownW(m, e));
     e.cy = axis(e.cy, shownH(m, e));

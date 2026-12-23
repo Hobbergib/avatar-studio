@@ -23,7 +23,7 @@ constexpr int kPanelX = kLeft_ + kView + 96, kPanelW = kRight_ - kPanelX, kRowH 
 constexpr int kProfileRowH = 112, kMoreRowH = 84;
 constexpr int kListRowH = 76, kListShown = 10;  // the list of layers
 
-constexpr const char* kVersion = "1.00";
+constexpr const char* kVersion = "1.0";
 
 enum class EditRow {
     Turn, Mirror, Brightness, Contrast, Saturation, BlackWhite, Shape, CutOut, Backdrop, Advanced,

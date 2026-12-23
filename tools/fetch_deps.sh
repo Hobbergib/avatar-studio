@@ -7,9 +7,12 @@ mkdir -p third_party
 
 clone() { # name url ref
   [ -d "third_party/$1" ] && return 0
-  git init -q "third_party/$1"
-  git -C "third_party/$1" fetch -q --depth 1 "$2" "$3"
-  git -C "third_party/$1" -c advice.detachedHead=false checkout -q FETCH_HEAD
+  local part="third_party/$1.part"  # gets its real name once it is complete
+  rm -rf "$part"
+  git init -q "$part"
+  git -C "$part" fetch -q --depth 1 "$2" "$3"
+  git -C "$part" -c advice.detachedHead=false checkout -q FETCH_HEAD
+  mv "$part" "third_party/$1"
 }
 clone stb           https://github.com/nothings/stb                    31c1ad37456438565541f4919958214b6e762fb4
 clone libjpeg-turbo https://github.com/libjpeg-turbo/libjpeg-turbo     refs/tags/2.1.5.1

@@ -239,6 +239,7 @@ private:
     Source source_ = Source::Inbox;
     std::string path_[int(Source::Count)];
     std::string soleDrive_;  // the only USB drive, entered without asking
+    std::string unread_;     // what just couldn't be opened on one
     std::map<std::string, std::string> remembered_;  // folder -> last selected name
     Listing list_;
     bool listed_ = false, listing_ = false, loading_ = false;
@@ -295,7 +296,8 @@ private:
     // Backgrounds
     Edit beforePanel_;
     int dropFocus_ = 0;
-    int sceneWanted_ = -1;
+    std::atomic<int> sceneWanted_{-1};  // being decoded, to go into the edit
+    bool previewWaits_ = false;         // for that one
     std::map<int, MipsPtr> scenes_;
     std::vector<int> sceneOrder_;  // most recently used last
     std::vector<ImagePtr> sceneThumbs_;

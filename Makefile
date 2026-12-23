@@ -39,7 +39,7 @@ $(BUILD)/gen/jconfig.h: tools/jpeg_config.sh
 
 $(HOST)/%.c.o: %.c $(BUILD)/gen/jconfig.h
 	@mkdir -p $(@D)
-	@$(HCC) $(CSTD) -c $< -o $@
+	@$(HCC) $(CSTD) -MMD -MP -c $< -o $@
 $(HOST)/%.cpp.o: %.cpp $(BUILD)/gen/jconfig.h
 	@mkdir -p $(@D)
 	@$(HCXX) $(CXXSTD) -MMD -MP -c $< -o $@
@@ -135,7 +135,7 @@ PS4_LIBS := -lc -lkernel -lc++ -lSceVideoOut -lScePad -lSceUserService -lSceSyst
 
 $(PS4)/%.c.o: %.c $(BUILD)/gen/jconfig.h
 	@mkdir -p $(@D)
-	@$(PS4_CC) -c $< -o $@
+	@$(PS4_CC) -MMD -MP -c $< -o $@
 $(PS4)/%.cpp.o: %.cpp $(BUILD)/gen/jconfig.h
 	@mkdir -p $(@D)
 	@$(PS4_CXX) -MMD -MP -c $< -o $@

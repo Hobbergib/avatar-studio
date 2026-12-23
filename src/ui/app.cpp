@@ -139,10 +139,10 @@ void App::tick(float dt, const Pad& pad) {
     penX_.step(dt, 800); penY_.step(dt, 800); penW_.step(dt, 800); penH_.step(dt, 800);
     if (sheet_ == Sheet::Keyboard) keys_.step(dt);
 
-    if (thumbs_.size() > 220) {  // forget the pictures not seen for longest
+    if (thumbs_.size() > 220) {  // forget the pictures not seen for longest, but none on screen
         std::vector<std::pair<uint64_t, std::string>> age;
         for (auto& t : thumbs_)
-            if (t.second.image || t.second.failed) age.push_back({*t.second.seen, t.first});
+            if (*t.second.seen + 1 < frame_) age.push_back({*t.second.seen, t.first});
         std::sort(age.begin(), age.end());
         for (size_t i = 0; i < age.size() / 3; i++) thumbs_.erase(age[i].second);
     }
@@ -168,6 +168,7 @@ void App::go(Source s, const std::string& path) {
     for (auto t = thumbs_.begin(); t != thumbs_.end();) t = t->second.failed ? thumbs_.erase(t) : std::next(t);
     source_ = s;
     path_[int(s)] = path;
+    unread_.clear();
     list_ = Listing();
     listed_ = listing_ = false;
     selected_ = 0;
@@ -226,14 +227,21 @@ void App::gotListing(const Listing& l) {
         drives_ = l.drives;
     }
     if (!l.readable && !path.empty()) {
-        if (source_ == Source::Usb) say("The USB drive was removed.");
+        const std::string was = path;
         go(source_, "");
+        if (source_ == Source::Usb) unread_ = was;
         return;
     }
-    // A single USB drive needs no choosing.
     if (source_ == Source::Usb && path.empty()) {
+        const std::string was = std::move(unread_);
+        unread_.clear();
+        if (!was.empty()) {
+            const auto drive = std::find_if(l.entries.begin(), l.entries.end(), [&](const Entry& e) { return was.compare(0, e.path.size(), e.path) == 0; });
+            say(drive == l.entries.end() ? "The USB drive was removed." : drive->path == was ? "This USB drive can't be read." : "This folder can't be read.");
+        }
+        // A single USB drive needs no choosing, unless it has just failed to open.
         soleDrive_.clear();
-        if (l.entries.size() == 1 && list_.entries.empty()) {
+        if (l.entries.size() == 1 && list_.entries.empty() && l.entries[0].path != was) {
             soleDrive_ = l.entries[0].path;
             go(source_, soleDrive_);
             return;
@@ -510,11 +518,12 @@ void App::openProfiles() {
 }
 
 void App::openPicture(const Entry& e) {
-    if (!picking_ && picture_ && keyOf(e) == pictureKey_) {  // carry on where it was left
+    const std::string last = !picking_ && picture_ ? pictureKey_ : "";
+    const auto carryOn = [this] {  // where it was left
         panel_ = Panel::Main;
         show(Screen::Edit);
-        return;
-    }
+    };
+    if (e.online && keyOf(e) == last) { carryOn(); return; }
     loading_ = true;
     const int ticket = ++openTicket_;
     openStop_ = std::make_shared<std::atomic<bool>>(false);
@@ -528,23 +537,29 @@ void App::openPicture(const Entry& e) {
     q.stop = openStop_;
     q.percent = openPercent_;
     auto fetch = svc_.fetch;
-    const Entry entry = e;
+    auto entry = std::make_shared<Entry>(e);
+    auto same = std::make_shared<bool>(false);
     (e.online ? net_ : jobs_).post(true, [=] {
         Image im;
-        if (entry.online) {
+        if (entry->online) {
             const Reply r = fetch(q);
             if (r.status != 200) { *problem = r.status ? "This picture isn't available any more." : r.problem; return; }
             *err = decodeMemory(r.body.data(), r.body.size(), 2048, im);
         } else {
-            *err = decodeFile(entry.path, 2048, im);
+            // Another file may have its name by now.
+            FileInfo now;
+            if (fileInfo(entry->path, now)) { entry->size = int64_t(now.st_size); entry->modified = int64_t(now.st_mtime); }
+            if (keyOf(*entry) == last) { *same = true; return; }
+            *err = decodeFile(entry->path, 2048, im);
         }
         if (*err == DecodeError::None) *mips = buildMips(im);
     }, [=] {
         if (ticket != openTicket_) return;  // cancelled
         loading_ = false;
+        if (*same) { carryOn(); return; }
         if (!problem->empty()) { say(*problem); return; }
         if (*err != DecodeError::None) { say(describe(*err)); return; }
-        gotPicture(entry, mips);
+        gotPicture(*entry, mips);
     });
 }
 
@@ -558,6 +573,7 @@ void App::preparePreview() {
     if (loading_) return;
     penUp();
     loading_ = true;
+    if (sceneWanted_ >= 0) { previewWaits_ = true; return; }  // goes on once that background is there
     auto pic = picture_;
     const Edit e = previewed_ = edit_;
     auto out = std::make_shared<std::vector<ImagePtr>>(4);

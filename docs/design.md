@@ -54,7 +54,7 @@ OPTIONS, then Save menu report, looks them up. It writes `/data/avatars/menu-rep
 
 - **On a computer:** every image format, damaged files, the avatar files (read back by a second program), interrupted and failed writes, every screen and every change between screens, layers, pens, the background remover (compared with the official program for the same network), secure connections (wrong names, wrong dates, unknown certificates, garbled answers, lost and stalled connections), and the PS4 program against stand-ins for the system calls. All but the last also ran with memory checks, and the whole-app tests with a check for races between threads.
 - **In the shadPS4 emulator:** opening, a folder of 244 large screenshots, deleting, searching Wallhaven for real, editing, setting an avatar and restoring the original. The emulator is more forgiving than a console, so `tools/check_programs.py` checks what it can't.
-- **On a real PS4,** 14.02 with GoldHEN: the app runs. That was test version 1.08, and the first release, 1.0, differs from it only in its number. Whether the crash above is gone, and what the menu report finds, isn't confirmed.
+- **On a real PS4,** 14.02 with GoldHEN: the app runs. That was test version 1.08. The first release, 1.0, adds the fixes from a code review, tested only on a computer and in the emulator. Whether the crash above is gone, and what the menu report finds, isn't confirmed.
 
 ## Folders
 

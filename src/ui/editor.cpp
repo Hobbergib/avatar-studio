@@ -123,12 +123,16 @@ void App::mainInput(uint32_t press) {
     if (press & kDown && row_ < rowCount() - 1) { row_++; sinceEdit_ = 9; }
     if (press & kLeft) adjustRow(-1);
     if (press & kRight) adjustRow(1);
-    if (press & kTriangle && edit_ != start_) {
-        pushUndo(false);
-        views_.change(clock_, 0, 0, 0.18f, true);
-        edit_ = start_;
-        chosen_ = 0;
-        sinceEdit_ = 9;
+    if (press & kTriangle) {
+        stopCutting();
+        sceneWanted_ = -1;
+        if (edit_ != start_) {
+            pushUndo(false);
+            views_.change(clock_, 0, 0, 0.18f, true);
+            edit_ = start_;
+            chosen_ = 0;
+            sinceEdit_ = 9;
+        }
     }
     if (press & kCircle) { leaveEditor(); return; }
     if (!(press & kCross)) return;
@@ -235,14 +239,25 @@ void App::setBackdrop(int i) {
     if (have != scenes_.end()) { use(have->second); return; }
     sceneWanted_ = scene;
     auto got = std::make_shared<Mips>();
-    jobs_.post(true, [=] { Image im; if (decodeScene(scene, im)) *got = buildMips(im); }, [=] {
-        if (got->level.empty()) return;
-        scenes_[scene] = got;
+    auto skipped = std::make_shared<bool>(false);
+    jobs_.post(true, [=] {
+        if (sceneWanted_ != scene) { *skipped = true; return; }  // the person has moved on
+        Image im;
+        if (decodeScene(scene, im)) *got = buildMips(im);
+    }, [=] {
+        if (*skipped) return;
+        const bool ok = !got->level.empty();
+        if (ok) scenes_[scene] = got;
         while (scenes_.size() > 6) {
             scenes_.erase(sceneOrder_.front());
             sceneOrder_.erase(sceneOrder_.begin());
         }
-        if (sceneWanted_ == scene && picture_) setBackdrop(i);
+        if (sceneWanted_ != scene || !picture_) return;
+        if (ok) setBackdrop(i);
+        else sceneWanted_ = -1;
+        if (!previewWaits_) return;
+        previewWaits_ = loading_ = false;
+        preparePreview();
     });
 }
 

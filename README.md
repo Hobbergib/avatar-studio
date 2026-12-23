@@ -8,7 +8,7 @@ Change your PS4 profile picture on the console itself, with any picture you like
 
 ## Install
 
-1. Download `avatar-studio.pkg` from the [latest release](https://github.com/Hobbergib/avatar-studio/releases/latest).
+1. Download the `.pkg` file from the [latest release](https://github.com/Hobbergib/avatar-studio/releases/latest).
 2. Copy it to the top folder of a USB drive (exFAT or FAT32) and plug the drive into the PS4.
 3. Load GoldHEN.
 4. Open Settings, Debug Settings, Game, Package Installer, and choose the file.

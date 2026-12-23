@@ -41,7 +41,13 @@ scene(1200, 800, True).save(P("alpha.webp"), lossless=True)
 frames = [scene(300, 300).convert("RGB"), Image.new("RGB", (300, 300), (9, 9, 9))]
 frames[0].save(P("anim.webp"), save_all=True, append_images=frames[1:], duration=100, lossless=True)
 frames[0].save(P("anim.gif"), save_all=True, append_images=frames[1:], duration=100)
-scene(6000, 4000).convert("RGB").save(P("phone24mp.jpg"), quality=90)
+big = scene(6000, 4000).convert("RGB")
+big.save(P("phone24mp.jpg"), quality=90)
+big.save(P("big-progressive.jpg"), quality=80, progressive=True, subsampling=0)  # these two have to be in memory whole
+big.save(P("big-lossless.webp"), lossless=True, quality=0, method=0)
+flat = Image.new("RGB", (8000, 6000), (90, 140, 200))
+flat.save(P("huge-lossless.webp"), lossless=True, quality=0, method=0)
+flat.save(P("huge-lossy.webp"), quality=20, method=0)
 shot = scene(1920, 1080).convert("RGB")      # like the PS4's own screenshots, about a megabyte
 rng = np.random.default_rng(1)
 shot = Image.fromarray(np.clip(np.asarray(shot, np.int16) + rng.integers(-14, 15, (1080, 1920, 1)), 0, 255).astype(np.uint8))

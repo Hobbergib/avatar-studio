@@ -80,6 +80,41 @@ int main(int argc, char** argv) {
     }
     r.press(kCircle);
     CHECK(edit() == small);
+    // A painted one takes a moment to read. After starting over it isn't wanted.
+    r.press(kTriangle);
+    const Edit start = edit();
+    CHECK(!start.scene && start.backdrop == 0);
+    for (int i = 0; i < kBackdropCount; i++) r.press(kRight, false);
+    r.press(kTriangle);
+    CHECK(edit() == start);
+    r.press(kCross); r.press(kDown);
+    r.press(kRight, false); r.press(kCross, false);
+    r.press(kTriangle);
+    CHECK(r.app->panel() == Panel::Main && edit() == start);
+    // Past many of them in no time: only what is still wanted is read, and the
+    // preview waits for it. Every picture made has a number.
+    const auto number = [] { return Image(1, 1).id; };
+    uint64_t from = number();
+    CHECK(decodeScene(0, im) && !buildMips(im).level.empty());
+    const uint64_t each = number() - from;
+    r.hold(out, 90);
+    for (int i = 1; i < kBackdropCount; i++) r.press(kRight);
+    from = number();
+    for (int i = 0; i < kSceneCount * 2; i++) { Pad p; p.held = i % 2 ? 0 : kRight; r.app->tick(1 / 60.0f, p); }
+    r.press(kOptions);
+    const uint64_t all = number() - from;
+    printf("editor: %.1f of %d backgrounds read\n", double(all) / double(each), kSceneCount);
+    CHECK(all < each * kSceneCount / 2);
+    CHECK(r.app->screen() == Screen::Preview && edit().scene && edit().backdrop == kBackdropCount + kSceneCount - 1);
+    r.press(kCross);
+    CHECK(r.app->screen() == Screen::Done);
+    {   // The avatar has it, too.
+        std::vector<uint8_t> file;
+        CHECK(readFile(root + "/profile/0x10000002/avatar440.dds", file, 1 << 22));
+        CHECK(file == encodeDds(renderAvatars(whole, edit(), {64, 128, 260, 440})[3]));
+    }
+    r.press(kCross); r.press(kCross);
+    CHECK(r.app->screen() == Screen::Edit);
 
     // The advanced rows are away until they are wanted.
     row(EditRow::Advanced);

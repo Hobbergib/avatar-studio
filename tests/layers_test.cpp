@@ -107,6 +107,19 @@ static void behind() {
     e.cut = nullptr;
     clampView(m, e);
     CHECK_NEAR(e.zoom, minZoom(m), 1e-9);
+    // Zoomed in, it can be moved at least as far as the whole picture, so
+    // removing the background never moves anything.
+    const Mips tall = buildMips(Image(300, 400, 0xFF20C020));
+    for (double zoom : {0.75, 1.0, 1.5, 2.0, 2.5, 4.0, 8.0})
+        for (double way : {-9.0, 9.0}) {
+            Edit w;
+            w.zoom = zoom;
+            pan(tall, w, way, way);
+            Edit c = w;
+            c.cut = std::make_shared<Mips>(tall);
+            clampView(tall, c);
+            CHECK(c.cx == w.cx && c.cy == w.cy);
+        }
 }
 
 static void drawing() {

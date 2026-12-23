@@ -1,6 +1,8 @@
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <pthread.h>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -39,6 +41,31 @@ static void corners(const Image& im, int tol, const char* n) {
     CHECK(ok);
 }
 
+// The most memory, in MB, that is in use while several threads read a picture.
+[[maybe_unused]] static double mostMemory(const char* name, int threads) {
+    const auto now = [] {
+        long all = 0, used = 0;
+        std::ifstream("/proc/self/statm") >> all >> used;
+        return double(used) * double(sysconf(_SC_PAGESIZE)) / 1e6;
+    };
+    struct Side { const char* name; std::atomic<int> left, failed{0}; } side{name, {threads}};
+    const auto read = [](void* p) -> void* {
+        Side& s = *static_cast<Side*>(p);
+        Image im;
+        s.failed += decodeFile(S + "/" + s.name, 512, im) != DecodeError::None || im.w != 512;
+        s.left--;
+        return nullptr;
+    };
+    const double before = now();
+    double most = 0;
+    std::vector<pthread_t> all(static_cast<size_t>(threads));
+    for (pthread_t& t : all) pthread_create(&t, nullptr, read, &side);
+    for (; side.left; usleep(300)) most = std::max(most, now() - before);
+    for (pthread_t& t : all) pthread_join(t, nullptr);
+    CHECK(side.failed == 0);
+    return most;
+}
+
 static void decoding() {
     for (const char* n : {"photo.jpg", "progressive.jpg", "photo.png", "photo.bmp", "photo.webp", "mislabelled.jpg"}) {
         Image im = load(n);
@@ -65,6 +92,7 @@ static void decoding() {
     Image thumb = load("phone24mp.jpg", 300);
     CHECK(thumb.w == 300 && thumb.h == 200);
     CHECK(load("photo.webp", 300).w == 300);
+    CHECK(load("huge-lossy.webp", 300).h == 225);  // read piece by piece, so its size does no harm
     CHECK(load("one.png").w == 1);
     CHECK(load("strip.png", 300).h >= 1);
 
@@ -86,6 +114,15 @@ static void decoding() {
         Image im;
         CHECK(decodeMemory(reinterpret_cast<const uint8_t*>(w.data()), w.size(), 300, im) == DecodeError::TooLarge);
     }
+    fails("huge-lossless.webp", DecodeError::TooLarge);
+#if !__has_feature(address_sanitizer)  // which holds on to memory that was given back
+    // Large pictures that have to be in memory whole are read one after another.
+    for (const char* n : {"big-progressive.jpg", "big-lossless.webp"}) {
+        const double one = mostMemory(n, 1), four = mostMemory(n, 4);
+        printf("decoding: %s takes %.0f MB, four at once %.0f MB\n", n, one, four);
+        CHECK(one > 60 && four < one * 2);
+    }
+#endif
     fails("empty.jpg", DecodeError::NotAnImage);
     fails("gone.jpg", DecodeError::CannotRead);
     {  // Too large a file is told apart from one that can't be read.
@@ -332,11 +369,21 @@ static void storing() {
         CHECK(st.apply(ps[0], m, Edit()) == StoreError::None && st.restore(ps[0]) == StoreError::None);
         for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
     }
-    // Power lost while a new backup was taking the old one's place.
-    CHECK(st.apply(ps[0], m, e) == StoreError::None);
-    CHECK(rename((r + "/backup/0x10000000").c_str(), (r + "/backup/0x10000000.old").c_str()) == 0);
-    CHECK(st.apply(ps[0], m, Edit()) == StoreError::None && st.restore(ps[0]) == StoreError::None);
+    // Nor does it when the console empties a profile that has its original back.
+    CHECK(st.apply(ps[0], m, e) == StoreError::None && st.restore(ps[0]) == StoreError::None);
+    for (const char* n : both) unlink((dir + "/" + n).c_str());
+    CHECK(st.apply(ps[0], m, e) == StoreError::None && st.restore(ps[0]) == StoreError::None);
     for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
+    // Power lost while a new backup was taking the old one's place. Whatever
+    // comes next finds the old one.
+    for (int next = 0; next < 3; next++) {
+        CHECK(st.apply(ps[0], m, e) == StoreError::None);
+        CHECK(rename((r + "/backup/0x10000000").c_str(), (r + "/backup/0x10000000.old").c_str()) == 0);
+        if (next == 0) CHECK(st.apply(ps[0], m, Edit()) == StoreError::None);
+        if (next == 1) CHECK(st.profiles()[0].canRestore);
+        CHECK(st.restore(ps[0]) == StoreError::None);
+        for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
+    }
     // Test versions up to 1.05 noted only avatar440.dds, in 8 or 16 bytes.
     CHECK(st.apply(ps[0], m, e) == StoreError::None);
     uint64_t h = 1469598103934665603ull;
@@ -349,6 +396,10 @@ static void storing() {
     CHECK(!st.currentAvatar(ps[1], cur));
     CHECK(st.apply(ps[1], m, e) == StoreError::None && has(ps[1].folder + "/avatar440.dds"));
     CHECK(st.restore(ps[1]) == StoreError::None && !has(ps[1].folder + "/avatar440.dds"));
+    // The original comes back even if the console has removed the folder.
+    CHECK(st.apply(ps[0], m, e) == StoreError::None && system(("rm -r '" + dir + "'").c_str()) == 0);
+    CHECK(st.restore(ps[0]) == StoreError::None);
+    for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
 }
 
 static void listing() {

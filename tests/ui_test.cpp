@@ -1,8 +1,22 @@
 // Drives the whole app without a console: scripted button presses on a fake
 // set of folders. Saves a screenshot of every state for a person to look at.
+#include <atomic>
+#include <cerrno>
+#include <dirent.h>
+#include <fcntl.h>
 #include "rig.h"
 
 int g_failed = 0, g_checks = 0;
+
+// While g_broken is set, the first USB drive is there but can't be read.
+static std::atomic<bool> g_broken{false};
+static std::atomic<int> g_tries{0};
+extern "C" DIR* opendir(const char* path) {
+    const size_t n = strlen(path);
+    if (g_broken && n > 9 && !strcmp(path + n - 9, "/mnt/usb0")) { g_tries++; errno = EIO; return nullptr; }
+    const int folder = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    return folder < 0 ? nullptr : fdopendir(folder);
+}
 
 int main(int argc, char** argv) {
     if (argc < 4) return 2;
@@ -176,6 +190,25 @@ int main(int argc, char** argv) {
     r.settle(150);
     CHECK(r.app->entries().empty() && r.app->screen() == Screen::Browse);
     CHECK(r.app->toast().find("removed") != std::string::npos);
+    // A drive that can't be read is shown, but not opened over and over.
+    const std::string port = root + "/mnt/usb0";
+    CHECK(rmdir(port.c_str()) == 0);
+    g_broken = true;
+    CHECK(symlink("/proc", port.c_str()) == 0);  // from another device, like a drive
+    r.settle(150);
+    CHECK(r.app->entries().size() == 1 && r.app->entries()[0].name == "USB drive 1");
+    CHECK(r.app->toast().find("can't be read") != std::string::npos);
+    const int tries = g_tries;
+    r.settle(150);
+    CHECK(g_tries == tries);
+    r.press(kCross);  // only when the person wants to
+    CHECK(g_tries == tries + 1 && r.app->entries().size() == 1);
+    g_broken = false;
+    r.press(kCross);
+    CHECK(r.app->entries().size() > 1);
+    CHECK(unlink(port.c_str()) == 0 && mkdir(port.c_str(), 0777) == 0);
+    r.settle(150);
+    CHECK(r.app->entries().empty() && r.app->toast().find("removed") != std::string::npos);
     // It goes into the other port.
     copyFile(samples + "/photo.jpg", root + "/mnt/usb1/again.jpg");
     r.settle(150);
@@ -197,6 +230,20 @@ int main(int argc, char** argv) {
     CHECK(r.app->entries().size() == 1);
     r.press(kL1); r.press(kR1);
     CHECK(r.app->entries().size() == 2 && r.app->entries()[1].name == "b.jpg");
+
+    // A picture opens as it was left, but not another one that now has its name.
+    r.press(kCross);
+    r.press(kRight);
+    const Edit turned = r.app->edit();
+    CHECK(r.app->screen() == Screen::Edit && turned.turns == 1);
+    r.press(kCircle); r.press(kCross);
+    CHECK(r.app->screen() == Screen::Edit && r.app->edit() == turned);
+    r.press(kCircle);
+    copyFile(samples + "/gray.jpg", root + "/mnt/usb1/again.jpg", 400);
+    r.press(kCross);
+    const Pixel shown = r.app->view()->row(kView / 2)[kView / 2];
+    CHECK(r.app->screen() == Screen::Edit && r.app->edit().turns == 0 && redOf(shown) == blueOf(shown));
+    r.press(kCircle);
 
     // An upload arrives in the inbox piece by piece.
     r.press(kL1);
@@ -284,6 +331,29 @@ int main(int argc, char** argv) {
     }
     r.shot("19-screenshots");
 
+    // A long folder, gone through faster than its pictures can be read. Once it
+    // stands still, all that are on screen appear, and stay.
+    makeFolders(root + "/shots/many");
+    for (int i = 0; i < 500; i++) CHECK(link((samples + "/phone24mp.jpg").c_str(), (root + "/shots/many/" + std::to_string(i) + ".jpg").c_str()) == 0);
+    r.press(kL1); r.press(kR1);
+    r.press(kLeft); r.press(kCross);
+    CHECK(r.app->entries().size() == 500);
+    Pad down; down.held = kDown;
+    r.hold(down, 420);
+    CHECK(r.app->selected() == 498);  // the first in the last row
+    r.settle(60);
+    r.shot("20-long-folder");
+    const std::vector<Pixel> still(r.renderer.canvas(), r.renderer.canvas() + kScreenW * kScreenH);
+    for (int line = 0; line < 2; line++)  // from the bottom; every picture has a yellow disc in its middle
+        CHECK(redOf(still[size_t((kGridY + kGridH - 40 - kTile / 2 - line * kPitch) * kScreenW + kLeft_ + kTile / 2)]) > 200);
+    int changed = 0;
+    for (int i = 0; i < 90; i++) { r.step(); usleep(1000); changed += memcmp(still.data(), r.renderer.canvas(), still.size() * sizeof(Pixel)) != 0; }
+    CHECK(changed == 0);
+    r.press(kCircle);
+    CHECK(system(("rm -r '" + root + "/shots/many'").c_str()) == 0);
+    r.press(kL1); r.press(kR1);
+    CHECK(r.app->entries().size() == 1);
+
     // Mash every button for a while; nothing may crash or hang.
     srand(3);
     for (int i = 0; i < 1500; i++) {
@@ -302,7 +372,7 @@ int main(int argc, char** argv) {
     s.access = false;
     r.app.reset(new App(s, r.fonts, r.pool));
     r.settle();
-    r.shot("20-no-goldhen");
+    r.shot("21-no-goldhen");
     r.app.reset();
     printf("ui: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

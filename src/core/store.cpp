@@ -84,6 +84,13 @@ std::string Store::backupFolder(const Profile& p) const {
     return paths_.backups + "/" + b;
 }
 
+// If the last backup was cut short while taking the old one's place, the old
+// one is still there under its other name.
+void Store::recoverBackup(const Profile& p) const {
+    const std::string dir = backupFolder(p), old = dir + ".old";
+    if (!exists(dir) && exists(old + "/" + kDoneMark)) rename(old.c_str(), dir.c_str());
+}
+
 std::vector<Profile> Store::profiles() const {
     std::vector<Profile> out;
     // Accounts on this console.
@@ -124,6 +131,7 @@ std::vector<Profile> Store::profiles() const {
         snprintf(b, sizeof b, "0x%08X", p.id);
         if (p.folder.empty()) p.folder = paths_.profiles + "/" + b;
         if (p.name.empty()) p.name = std::string("Profile ") + b;
+        recoverBackup(p);
         p.canRestore = exists(backupFolder(p) + "/" + kDoneMark) && exists(backupFolder(p) + "/" + kOursMark);
     }
     std::sort(out.begin(), out.end(), [](const Profile& a, const Profile& b) { return a.id < b.id; });
@@ -220,7 +228,7 @@ bool Store::look(const Profile& p, Look& l) const {
 
 // Whether the backup holds the original of everything in the profile. An
 // emptied profile is no reason to throw a backup away.
-bool Store::backupIsCurrent(const Look& l) const { return l.kept && !l.marks.empty() && !l.others; }
+bool Store::backupIsCurrent(const Look& l) const { return l.kept && !l.others; }
 
 // A change that was cut short leaves some files ours and some not. Those that
 // aren't are saved; for the rest, the copies in the last backup stay.
@@ -286,10 +294,7 @@ StoreError Store::apply(const Profile& p, const Mips& picture, const Edit& edit)
         files.push_back({"picture" + n, dds});
     }
     if (!makeFolders(p.folder)) return StoreError::WriteFailed;
-    // If the last backup was cut short while taking the old one's place, the
-    // old one is still there under its other name.
-    const std::string kept = backupFolder(p);
-    if (!exists(kept) && exists(kept + ".old/" + kDoneMark)) rename((kept + ".old").c_str(), kept.c_str());
+    recoverBackup(p);
     Look l;
     if (!look(p, l) || (!backupIsCurrent(l) && !takeBackup(p, l))) return StoreError::BackupFailed;
 
@@ -312,6 +317,7 @@ StoreError Store::apply(const Profile& p, const Mips& picture, const Edit& edit)
 }
 
 StoreError Store::restore(const Profile& p) {
+    recoverBackup(p);
     std::string dir = backupFolder(p);
     if (!exists(dir + "/" + kDoneMark)) return StoreError::NoBackup;
     std::vector<File> files;
@@ -322,6 +328,7 @@ StoreError Store::restore(const Profile& p) {
         else if (readFile(dir + "/" + n, f, kMaxAvatarFile)) files.push_back({n, std::move(f)});
         else return StoreError::WriteFailed;
     }
+    if (!makeFolders(p.folder)) return StoreError::WriteFailed;
     StoreError e = replaceFiles(p.folder, files);
     if (e != StoreError::None) return e;
     for (const std::string& n : extra) unlink((p.folder + "/" + n).c_str());

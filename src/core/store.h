@@ -47,6 +47,7 @@ private:
     bool writeWhole(const std::string& path, const std::vector<uint8_t>& data);
     void nudge(const Profile& p);
     std::string backupFolder(const Profile& p) const;
+    void recoverBackup(const Profile& p) const;
     StorePaths paths_;
 };
 

@@ -45,9 +45,10 @@ constexpr int64_t kMaxProgressivePixels = 64'000'000;
 // Very large pictures are decoded one at a time to keep memory in check.
 pthread_mutex_t g_oneLarge = PTHREAD_MUTEX_INITIALIZER;
 struct OneLarge {
-    explicit OneLarge(int64_t pixels) : held(pixels > 8'000'000) { if (held) pthread_mutex_lock(&g_oneLarge); }
+    explicit OneLarge(int64_t pixels = 0) { wait(pixels); }
     ~OneLarge() { if (held) pthread_mutex_unlock(&g_oneLarge); }
-    bool held;
+    void wait(int64_t pixels) { if (pixels > 8'000'000) { pthread_mutex_lock(&g_oneLarge); held = true; } }
+    bool held = false;
 };
 
 int be16(const uint8_t* p) { return (p[0] << 8) | p[1]; }
@@ -133,6 +134,7 @@ struct JpegRun {
     JpegError err;
     uint8_t* line;
     Image* out;
+    OneLarge* turn;
     int maxSide;
     bool tooLarge;
 };
@@ -151,13 +153,16 @@ bool jpegRun(JpegRun* r, const uint8_t* data, size_t size) {
     jpeg_create_decompress(&r->c);
     jpeg_mem_src(&r->c, data, static_cast<unsigned long>(size));
     jpeg_read_header(&r->c, TRUE);
-    // Progressive files need the whole picture in memory at once.
-    const int64_t most = r->c.progressive_mode ? kMaxProgressivePixels : kMaxJpegPixels;
-    if (int64_t(r->c.image_width) * r->c.image_height > most) {
+    // Files in several scans, like progressive ones, need the whole picture in
+    // memory at once.
+    const bool whole = jpeg_has_multiple_scans(&r->c);
+    const int64_t pixels = int64_t(r->c.image_width) * r->c.image_height;
+    if (pixels > (whole ? kMaxProgressivePixels : kMaxJpegPixels)) {
         r->tooLarge = true;
         jpeg_destroy_decompress(&r->c);
         return false;
     }
+    if (whole) r->turn->wait(pixels);
     bool cmyk = r->c.jpeg_color_space == JCS_CMYK || r->c.jpeg_color_space == JCS_YCCK;
     r->c.out_color_space = cmyk ? JCS_CMYK : JCS_RGB;
     // Smallest eighth that still gives at least maxSide pixels.
@@ -200,7 +205,9 @@ bool jpegRun(JpegRun* r, const uint8_t* data, size_t size) {
 DecodeError decodeJpeg(const uint8_t* data, size_t size, int maxSide, Image& out) {
     JpegRun* r = static_cast<JpegRun*>(calloc(1, sizeof(JpegRun)));
     if (!r) return DecodeError::OutOfMemory;
+    OneLarge turn;
     r->out = &out;
+    r->turn = &turn;
     r->maxSide = maxSide;
     bool ok = jpegRun(r, data, size);
     DecodeError e = ok ? DecodeError::None
@@ -241,6 +248,12 @@ DecodeError decodeWebp(const uint8_t* data, size_t size, int maxSide, Image& out
     WebPInitDecoderConfig(&c);
     if (WebPGetFeatures(data, size, &c.input) != VP8_STATUS_OK) { cleanup(); return DecodeError::Damaged; }
     int w = c.input.width, h = c.input.height;
+    // Only plain lossy files are read piece by piece; the others need the whole
+    // picture in memory at once, whatever size is asked for.
+    const bool whole = c.input.format != 1 || c.input.has_alpha || canvasW != w || canvasH != h;
+    const int64_t pixels = int64_t(canvasW) * canvasH;  // frames fit inside it
+    if (whole && pixels > kMaxPixels) { cleanup(); return DecodeError::TooLarge; }
+    OneLarge turn(whole ? pixels : 0);
     int longest = std::max(w, h);
     if (longest > maxSide && canvasW == w && canvasH == h) {
         c.options.use_scaling = 1;
@@ -251,7 +264,6 @@ DecodeError decodeWebp(const uint8_t* data, size_t size, int maxSide, Image& out
         canvasW = w;
         canvasH = h;
     }
-    if (int64_t(canvasW) * canvasH > kMaxPixels) { cleanup(); return DecodeError::TooLarge; }  // frames fit inside it
     Image img(w, h);
     c.output.colorspace = MODE_BGRA;  // 0xAARRGGBB in memory order
     c.output.is_external_memory = 1;
