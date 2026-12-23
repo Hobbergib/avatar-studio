@@ -271,8 +271,9 @@ void Store::nudge(const Profile& p) {
 
 StoreError Store::apply(const Profile& p, const Mips& picture, const Edit& edit) {
     std::vector<File> files;
-    for (int s : kSizes) {
-        Image im = renderAvatar(picture, edit, s);
+    const std::vector<Image> made = renderAvatars(picture, edit, std::vector<int>(std::begin(kSizes), std::end(kSizes)));
+    for (const Image& im : made) {
+        const int s = im.w;
         std::vector<uint8_t> dds = encodeDds(im);
         if (s == 440) {
             std::vector<uint8_t> png = encodePng(im);

@@ -29,21 +29,23 @@ struct Lock {
 
 class Pool {
 public:
-    explicit Pool(int workers);
+    // `background`: the workers give way to drawing.
+    explicit Pool(int workers, bool background = false);
     ~Pool();
-    // Runs fn(0) .. fn(n - 1) across the workers and this thread; returns when all are done.
+    // Runs fn(0) .. fn(n - 1) across the workers and this thread; returns when
+    // all are done. Several threads may call it: they take turns.
     void run(int n, const std::function<void(int)>& fn);
 private:
     static void* entry(void* self);
     void work();
     void drain(const std::function<void(int)>& fn, int n);
-    Mutex m_;
+    Mutex turn_, m_;
     pthread_cond_t go_, done_;
     std::vector<pthread_t> threads_;
     const std::function<void(int)>* fn_ = nullptr;
     int n_ = 0, busy_ = 0;
     unsigned round_ = 0;
-    bool stop_ = false;
+    bool stop_ = false, background_;
     std::atomic<int> next_{0};
 };
 

@@ -9,20 +9,11 @@
 #include <unordered_map>
 #include <vector>
 #include "../core/image.h"
-#include "pool.h"
+#include "../core/pool.h"
 
 namespace av {
 
 constexpr int kScreenW = 1920, kScreenH = 1080;
-
-struct Rect {
-    int x = 0, y = 0, w = 0, h = 0;
-    int right() const { return x + w; }
-    int bottom() const { return y + h; }
-    bool empty() const { return w <= 0 || h <= 0; }
-    Rect inset(int d) const { return {x + d, y + d, w - 2 * d, h - 2 * d}; }
-};
-Rect intersect(const Rect& a, const Rect& b);
 
 enum class Face { Title, Text, Bold };
 
@@ -64,13 +55,15 @@ public:
 
     void pushClip(const Rect& r);
     void popClip();
-    void setOpacity(float o) { opacity_ = o; }
-    float opacity() const { return opacity_; }
+    void setOpacity(float o) { levels_.back().own = o; }
+    float opacity() const { return levels_.back().own; }
+
+    // Moves and fades everything drawn before the matching pop().
+    void push(int dx, int dy, float opacity);
+    void pop();
 
     Fonts& fonts;
 
-private:
-    friend class Renderer;
     enum class Kind : uint8_t { Image, Fill, Stroke, Line, Text };
     struct Cmd {
         Kind kind;
@@ -82,10 +75,20 @@ private:
         std::shared_ptr<const Run> run;
         uint64_t hash = 0;
     };
+    // Part of a frame, kept to be drawn again in later ones.
+    struct Strip { std::vector<Cmd> cmds; int dx = 0, dy = 0; float base = 1; };
+    size_t mark() const { return cmds_.size(); }
+    Strip since(size_t mark) const;
+    void replay(const Strip& s, int dx, int dy, float opacity);
+
+private:
+    friend class Renderer;
+    struct Level { int dx, dy; float base, own; };
     void add(Cmd c);
+    void seal(Cmd c);
     std::vector<Cmd> cmds_;
     std::vector<Rect> clips_{{0, 0, kScreenW, kScreenH}};
-    float opacity_ = 1;
+    std::vector<Level> levels_{{0, 0, 1, 1}};
 };
 
 class Renderer {

@@ -18,15 +18,30 @@ constexpr int kCols = 4, kTile = 252, kGap = 32, kPitch = kTile + kGap;
 constexpr int kGridX = kRight_ - (kCols * kPitch - kGap), kGridY = 236, kGridH = 724;
 constexpr int kFooterY = 1012;
 constexpr int kView = 760, kViewY = 180;
-constexpr int kPanelX = kLeft_ + kView + 96, kPanelW = kRight_ - kPanelX, kRowH = 78;
+constexpr int kPanelX = kLeft_ + kView + 96, kPanelW = kRight_ - kPanelX, kRowH = 60;
+constexpr int kProfileRowH = 112;
+constexpr int kListRowH = 76, kListShown = 10;  // the list of layers
 
-constexpr const char* kVersion = "1.06";
+constexpr const char* kVersion = "1.07";
 
-enum class EditRow { Turn, Mirror, Brightness, Contrast, Saturation, BlackWhite, Shape, Backdrop, Count };
+enum class EditRow {
+    Turn, Mirror, Brightness, Contrast, Saturation, BlackWhite, Shape, CutOut, Backdrop, Advanced,
+    Draw, Sticker, Layers,  // these three only with Advanced on
+    Count
+};
+enum class LayerRow { Size, Angle, Mirror, Strength, CutOut, Order, Remove, Count };
+
+constexpr int kPenColorCount = 20;
+extern const Pixel kPenColors[kPenColorCount];
+constexpr int kPenSizeCount = 10;
+extern const float kPenSizes[kPenSizeCount];  // in canvas pixels
+
+// Where things are in the side panels.
+Rect dropRect(int i);           // the backgrounds: colours, then scenes
+Rect penRect(int row, int i);   // pens, two rows of colours, the size
 
 ImagePtr paintRoom(Pool& pool);  // the background
 void drawButton(Frame& f, uint32_t button, int cx, int cy, Pixel ink);  // about 40 px tall
 int buttonWidth(Frame& f, uint32_t button);
-void drawStick(Frame& f, int cx, int cy, const char* letter);
 
 }  // namespace av

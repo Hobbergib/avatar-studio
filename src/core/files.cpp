@@ -150,6 +150,7 @@ Listing Lister::list(Source s, const std::string& path) {
             if (isFolder(places_.data)) add("Data folder", places_.data);
             if (isFolder(places_.screenshots)) add("Screenshots", places_.screenshots);
             break;
+        case Source::Online: case Source::Count: break;  // not files
     }
     return l;
 }

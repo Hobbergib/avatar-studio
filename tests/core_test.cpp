@@ -191,8 +191,8 @@ static void editing() {
     v.zoom = 1.7; v.cx = 0.4; v.contrast = 30; v.turns = 1;
     clampView(m, v);
     std::vector<Pixel> view(440 * 440);
-    renderEditing(m, v, 440, 0, 200, view.data());
-    renderEditing(m, v, 440, 200, 440, view.data());
+    renderEditing(m, v, 440, {0, 0, 440, 200}, view.data(), 440);
+    renderEditing(m, v, 440, {0, 200, 440, 240}, view.data() + 200 * 440, 440);
     Image fin = renderAvatar(m, v, 440);
     double diff = 0;
     for (size_t i = 0; i < view.size(); i++) diff += abs(greenOf(view[i]) - greenOf(fin.px[i]));

@@ -12,19 +12,13 @@
 
 #include "../ui/app.h"
 #include "menu_report.h"
+#include "network.h"
 #include "sandbox.h"
 #include "video.h"
 
 using namespace av;
 
 static double millis() { return double(sceKernelGetProcessTime()) / 1000; }
-
-static std::string address() {
-    OrbisNetCtlInfo info;
-    memset(&info, 0, sizeof info);
-    if (sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_IP_ADDRESS, &info) != 0) return "";
-    return std::string(info.ip_address, strnlen(info.ip_address, sizeof info.ip_address));
-}
 
 static float axis(uint8_t v) {
     float f = (float(v) - 127.5f) / 127.5f, a = std::fabs(f);
@@ -41,10 +35,13 @@ static Pad readPad(int handle) {
     static const struct { uint32_t from, to; } map[] = {
         {ORBIS_PAD_BUTTON_UP, kUp}, {ORBIS_PAD_BUTTON_DOWN, kDown}, {ORBIS_PAD_BUTTON_LEFT, kLeft}, {ORBIS_PAD_BUTTON_RIGHT, kRight},
         {ORBIS_PAD_BUTTON_CROSS, kCross}, {ORBIS_PAD_BUTTON_CIRCLE, kCircle}, {ORBIS_PAD_BUTTON_SQUARE, kSquare},
-        {ORBIS_PAD_BUTTON_TRIANGLE, kTriangle}, {ORBIS_PAD_BUTTON_L1, kL1}, {ORBIS_PAD_BUTTON_R1, kR1}, {ORBIS_PAD_BUTTON_OPTIONS, kOptions}};
+        {ORBIS_PAD_BUTTON_TRIANGLE, kTriangle}, {ORBIS_PAD_BUTTON_L1, kL1}, {ORBIS_PAD_BUTTON_R1, kR1}, {ORBIS_PAD_BUTTON_R2, kR2},
+        {ORBIS_PAD_BUTTON_OPTIONS, kOptions}, {ORBIS_PAD_BUTTON_TOUCH_PAD, kTouch}};
     for (auto& m : map) if (d.buttons & m.from) p.held |= m.to;
     p.lx = axis(d.leftStick.x); p.ly = axis(d.leftStick.y);
     p.rx = axis(d.rightStick.x); p.ry = axis(d.rightStick.y);
+    p.touching = d.touch.fingers > 0;
+    p.tx = float(d.touch.touch[0].x) / 1919; p.ty = float(d.touch.touch[0].y) / 941;
     return p;
 }
 
@@ -94,7 +91,8 @@ int main() {
     auto* frame = new Frame(*fonts);
     s.user = uint32_t(user);
     s.millis = millis;
-    s.address = address;
+    s.address = consoleAddress;
+    s.fetch = fetchOnline;
     const std::string report = s.places.inbox + "/menu-report.txt";
     s.menuReport = [report] { return writeMenuReport(report); };
     const std::string font = "/preinst/common/font/";

@@ -41,15 +41,36 @@ ImagePtr paintRoom(Pool& pool) {
 static const char* pillText(uint32_t b) {
     return b == kL1 ? "L1" : b == kR1 ? "R1" : b == kOptions ? "OPTIONS" : nullptr;
 }
+static bool isStick(uint32_t b) { return b == kStickL || b == kStickR; }
+
 int buttonWidth(Frame& f, uint32_t b) {
+    if (b == (kL1 | kR1)) return buttonWidth(f, kL1) + 8 + buttonWidth(f, kR1);
     const char* t = pillText(b);
     return t ? f.fonts.width(Face::Bold, 22, t) + 28 : 40;
 }
 void drawButton(Frame& f, uint32_t b, int cx, int cy, Pixel ink) {
+    if (b == (kL1 | kR1)) {
+        const int half = buttonWidth(f, b) / 2;
+        drawButton(f, kL1, cx - half + buttonWidth(f, kL1) / 2, cy, ink);
+        drawButton(f, kR1, cx + half - buttonWidth(f, kR1) / 2, cy, ink);
+        return;
+    }
     if (const char* t = pillText(b)) {
         int w = f.fonts.width(Face::Bold, 22, t);
         f.stroke({cx - w / 2 - 14, cy - 18, w + 28, 36}, ink, 12, 2);
         f.text(Face::Bold, 22, cx - w / 2, cy + 8, t, ink);
+        return;
+    }
+    if (isStick(b)) {
+        const char* t = b == kStickL ? "L" : "R";
+        f.stroke({cx - 20, cy - 20, 40, 40}, kMuted, 20, 2);
+        f.fill({cx - 13, cy - 13, 26, 26}, kInk, 13);
+        f.text(Face::Bold, 20, cx - f.fonts.width(Face::Bold, 20, t) / 2, cy + 7, t, ink);
+        return;
+    }
+    if (b == kPadAll) {
+        f.fill({cx - 7, cy - 18, 14, 36}, ink, 4);
+        f.fill({cx - 18, cy - 7, 36, 14}, ink, 4);
         return;
     }
     f.fill({cx - 20, cy - 20, 40, 40}, (kInk & 0xFFFFFF) | 0xB0000000u, 20);
@@ -67,21 +88,6 @@ void drawButton(Frame& f, uint32_t b, int cx, int cy, Pixel ink) {
             f.line(x - 10, y + 7, x, y - 10, 3, ink);
             break;
         default: break;
-    }
-}
-void drawStick(Frame& f, int cx, int cy, const char* letter) {
-    f.stroke({cx - 20, cy - 20, 40, 40}, kMuted, 20, 2);
-    int w = f.fonts.width(Face::Bold, 20, letter);
-    f.fill({cx - 13, cy - 13, 26, 26}, kInk, 13);
-    f.text(Face::Bold, 20, cx - w / 2, cy + 7, letter, kPaper);
-}
-
-void App::hints(Frame& f, int x, int y, const std::vector<Hint>& hs) {
-    for (const Hint& h : hs) {
-        int w = buttonWidth(f, h.button);
-        drawButton(f, h.button, x + w / 2, y, kPaper);
-        x += w + 14;
-        x += f.text(Face::Text, 28, x, y + 10, h.label, kPaper) + 44;
     }
 }
 

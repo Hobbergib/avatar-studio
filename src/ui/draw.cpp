@@ -7,11 +7,6 @@
 
 namespace av {
 
-Rect intersect(const Rect& a, const Rect& b) {
-    int x = std::max(a.x, b.x), y = std::max(a.y, b.y);
-    return {x, y, std::min(a.right(), b.right()) - x, std::min(a.bottom(), b.bottom()) - y};
-}
-
 // ---- Recording -------------------------------------------------------------
 
 static uint64_t stir(uint64_t h, uint64_t v) {
@@ -22,12 +17,50 @@ static uint64_t stir(uint64_t h, uint64_t v) {
 void Frame::clear() {
     cmds_.clear();
     clips_.assign(1, {0, 0, kScreenW, kScreenH});
-    opacity_ = 1;
+    levels_.assign(1, {0, 0, 1, 1});
+}
+
+void Frame::push(int dx, int dy, float opacity) {
+    const Level l = levels_.back();
+    levels_.push_back({l.dx + dx, l.dy + dy, l.base * l.own * opacity, 1});
+}
+void Frame::pop() { if (levels_.size() > 1) levels_.pop_back(); }
+
+static void shift(Frame::Cmd& c, int dx, int dy) {
+    c.box.x += dx; c.box.y += dy;
+    if (c.kind != Frame::Kind::Line && c.kind != Frame::Kind::Text) return;
+    c.p[0] += float(dx); c.p[1] += float(dy);
+    if (c.kind == Frame::Kind::Line) { c.p[2] += float(dx); c.p[3] += float(dy); }
+}
+
+Frame::Strip Frame::since(size_t mark) const {
+    const Level& l = levels_.back();
+    return {std::vector<Cmd>(cmds_.begin() + long(mark), cmds_.end()), l.dx, l.dy, l.base * l.own};
+}
+
+void Frame::replay(const Strip& s, int dx, int dy, float opacity) {
+    const Level& l = levels_.back();
+    dx += l.dx - s.dx;
+    dy += l.dy - s.dy;
+    const float k = opacity * l.base * l.own / std::max(s.base, 0.004f);
+    for (Cmd c : s.cmds) {
+        shift(c, dx, dy);
+        c.clip.x += dx; c.clip.y += dy;
+        c.clip = intersect(c.clip, clips_.back());
+        c.alpha = std::clamp(int(float(c.alpha) * k + 0.5f), 0, 255);
+        seal(std::move(c));
+    }
 }
 
 void Frame::add(Cmd c) {
+    const Level& l = levels_.back();
+    shift(c, l.dx, l.dy);
     c.clip = intersect(c.box, clips_.back());
-    c.alpha = std::clamp(int(opacity_ * 255 + 0.5f), 0, 255);
+    c.alpha = std::clamp(int(l.base * l.own * 255 + 0.5f), 0, 255);
+    seal(std::move(c));
+}
+
+void Frame::seal(Cmd c) {
     if (c.clip.empty() || !c.alpha) return;
     uint64_t h = uint64_t(c.kind) + 1;
     for (int v : {c.box.x, c.box.y, c.box.w, c.box.h, c.clip.x, c.clip.y, c.clip.w, c.clip.h, c.radius, c.thick, c.alpha})
@@ -89,7 +122,10 @@ int Frame::text(Face f, int size, int x, int baseline, const std::string& s, Pix
     }
     return run->width;
 }
-void Frame::pushClip(const Rect& r) { clips_.push_back(intersect(r, clips_.back())); }
+void Frame::pushClip(const Rect& r) {
+    const Level& l = levels_.back();
+    clips_.push_back(intersect({r.x + l.dx, r.y + l.dy, r.w, r.h}, clips_.back()));
+}
 void Frame::popClip() { if (clips_.size() > 1) clips_.pop_back(); }
 
 // ---- Painting --------------------------------------------------------------
@@ -118,6 +154,29 @@ void span(Pixel* d, int n, Pixel color, uint32_t a) {
         _mm_storeu_si128(reinterpret_cast<__m128i*>(d + i), _mm_or_si128(_mm_packus_epi16(lo, hi), full));
     }
     for (; i < n; i++) d[i] = over(d[i], color, a);
+}
+
+// Blends a row of pixels, each by its own alpha times `a` (0..256).
+void blendRow(Pixel* d, const Pixel* s, int n, uint32_t a, bool opaque) {
+    const __m128i zero = _mm_setzero_si128(), full = _mm_set1_epi32(int(0xFF000000u)), k256 = _mm_set1_epi16(256);
+    const __m128i whole = _mm_set1_epi16(short(a));
+    int i = 0;
+    for (; i + 4 <= n; i += 4) {
+        const __m128i p = _mm_loadu_si128(reinterpret_cast<const __m128i*>(d + i)), q = _mm_loadu_si128(reinterpret_cast<const __m128i*>(s + i));
+        __m128i wl = whole, wh = whole;
+        if (!opaque) {
+            __m128i al = _mm_srli_epi32(q, 24);
+            al = _mm_add_epi32(al, _mm_srli_epi32(al, 7));          // 0..256
+            al = _mm_or_si128(al, _mm_slli_epi32(al, 16));
+            wl = _mm_unpacklo_epi32(al, al);
+            wh = _mm_unpackhi_epi32(al, al);
+            if (a < 256) { wl = _mm_srli_epi16(_mm_mullo_epi16(wl, whole), 8); wh = _mm_srli_epi16(_mm_mullo_epi16(wh, whole), 8); }
+        }
+        const __m128i lo = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_unpacklo_epi8(p, zero), _mm_sub_epi16(k256, wl)), _mm_mullo_epi16(_mm_unpacklo_epi8(q, zero), wl)), 8);
+        const __m128i hi = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_unpackhi_epi8(p, zero), _mm_sub_epi16(k256, wh)), _mm_mullo_epi16(_mm_unpackhi_epi8(q, zero), wh)), 8);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(d + i), _mm_or_si128(_mm_packus_epi16(lo, hi), full));
+    }
+    for (; i < n; i++) d[i] = over(d[i], s[i], opaque ? a : (to256(s[i] >> 24) * a) >> 8);
 }
 
 // Distance from a pixel centre to the edge of a rounded box; negative inside.
@@ -176,10 +235,8 @@ void Renderer::paintTile(const Frame& f, int tile) {
                     solid(c.radius, a, b);
                     if (alpha == 256 && c.img->opaque) {
                         memcpy(d + a, s + a, size_t(b - a) * 4);
-                    } else if (c.img->opaque) {
-                        for (int x = a; x < b; x++) d[x] = over(d[x], s[x], alpha);
                     } else {
-                        for (int x = a; x < b; x++) d[x] = over(d[x], s[x], (to256(s[x] >> 24) * alpha) >> 8);
+                        blendRow(d + a, s + a, b - a, alpha, c.img->opaque);
                     }
                     for (int side = 0; side < 2; side++)
                         for (int x = side ? b : r.x; x < (side ? r.right() : a); x++) {

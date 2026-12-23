@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <orbis/Sysmodule.h>
+#include <orbis/Net.h>
 #include <orbis/NetCtl.h>
 #include <orbis/Pad.h>
 #include <orbis/VideoOut.h>
@@ -24,9 +25,11 @@
 #include "../src/core/file_info.h"
 #include "../src/core/store.h"
 #include "../src/ps4/menu_report.h"
+#include "../src/ps4/network.h"
 #include "../src/ps4/video.h"
 #include "../src/ui/layout.h"
 #include "check.h"
+#include "sockets.h"
 
 using namespace av;
 int g_failed = 0, g_checks = 0;
@@ -89,7 +92,8 @@ int32_t sceKernelWaitEqueue(OrbisKernelEqueue q, OrbisKernelEvent*, int32_t, int
     return 0;
 }
 // The app only waits like this when it can't go on: it has to have said why.
-int32_t sceKernelUsleep(OrbisKernelUseconds) {
+int32_t sceKernelUsleep(OrbisKernelUseconds t) {
+    if (t < 1000000) return usleep(t);
     CHECK(g_popUps == "Avatar Studio can't use the display: sceVideoOutOpen 0x80290009\n");
     _exit(g_failed ? 1 : 0);
 }
@@ -125,9 +129,64 @@ int32_t sceVideoOutSubmitFlip(int32_t h, int32_t b, uint32_t mode, int64_t arg) 
     if (g_running) onFlip(b);
     return 0;
 }
-int32_t sceNetInit() { uses(int(ORBIS_SYSMODULE_INTERNAL_NET)); return 0; }
+
+// The network. Names lead to made-up addresses, and those to
+// tests/web_server.py. Errors are the console's: 0x80410100 and a BSD number.
+static bool g_online = true, g_noSysctl = false, g_noDevice = false, g_hollow = false;
+static std::atomic<int> g_sockets{0}, g_resolvers{0};
+static int g_doors[4];  // the ports behind 203.0.113.0 to .3
+static bool g_netReady = false;
+static int32_t netError() { return int32_t(0x80410100u | (errno == EAGAIN ? 35u : errno == ECONNREFUSED ? 61u : errno == ECONNRESET ? 54u : unsigned(errno))); }
+int32_t sceNetInit() { uses(int(ORBIS_SYSMODULE_INTERNAL_NET)); g_netReady = true; return 0; }
+int32_t sceNetPoolCreate(const char* name, int32_t size, int32_t flags) { uses(int(ORBIS_SYSMODULE_INTERNAL_NET)); CHECK(g_netReady && strlen(name) < 32 && size >= 4096 && size % 4096 == 0 && flags == 0); return 5; }
+OrbisNetId sceNetResolverCreate(const char* name, int32_t pool, int32_t flags) { uses(int(ORBIS_SYSMODULE_INTERNAL_NET)); CHECK(strlen(name) < 32 && pool == 5 && flags == 0); g_resolvers++; return 40; }
+int32_t sceNetResolverDestroy(OrbisNetId r) { CHECK(r == 40); g_resolvers--; return 0; }
+int32_t sceNetResolverStartNtoa(OrbisNetId r, const char* host, OrbisNetInAddr* a, int32_t, int32_t, int32_t flags) {
+    CHECK(r == 40 && flags == 0);
+    const std::string h = host;
+    if (h == "nowhere.test") return int32_t(0x804101E6);
+    const uint32_t last = h == "mute.test" ? 1 : h == "refused.test" ? 2 : 0;
+    a->s_addr = h == "blocked.test" ? 0 : h == "home.test" ? 0x0100007Fu : 203u | 113u << 16 | last << 24;
+    return 0;
+}
+OrbisNetId sceNetSocket(const char* name, int32_t family, int32_t type, int) {
+    CHECK(strlen(name) < 32 && family == 2 && type == 1);
+    g_sockets++;
+    return socket(AF_INET, SOCK_STREAM, 0);
+}
+int32_t sceNetSocketClose(OrbisNetId s) { g_sockets--; return close(s) ? netError() : 0; }
+int32_t sceNetSetsockopt(OrbisNetId, int32_t level, int32_t name, const void* v, OrbisNetSocklen_t n) {
+    int value;
+    memcpy(&value, v, 4);
+    CHECK(n == 4 && ((level == 0xFFFF && name == 0x1109 && value >= 3000000 && value <= 20000000) || (level == 6 && name == 1 && value == 1)));
+    return 0;
+}
+int32_t sceNetConnect(OrbisNetId s, const OrbisNetSockaddr* a, OrbisNetSocklen_t n) {
+    uint8_t b[16];
+    memcpy(b, a, 16);  // length, family, port and address with the high byte first
+    CHECK(n == 16 && b[0] == 16 && b[1] == 2 && b[2] == 1 && b[3] == 187 && b[4] == 203 && b[6] == 113 && b[7] < 4);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(uint16_t(g_doors[b[7]]));
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return connect(s, reinterpret_cast<sockaddr*>(&to), sizeof to) ? netError() : 0;
+}
+// 0x80: come back at once if there is nothing.
+int32_t sceNetSend(OrbisNetId s, const void* p, size_t n, int flags) { CHECK(flags == 0x80); const ssize_t k = send(s, p, n, MSG_DONTWAIT | MSG_NOSIGNAL); return k < 0 ? netError() : int32_t(k); }
+int32_t sceNetRecv(OrbisNetId s, void* p, size_t n, int flags) { CHECK(flags == 0x80); const ssize_t k = recv(s, p, n, MSG_DONTWAIT); return k < 0 ? netError() : int32_t(k); }
+int32_t fakeClock(int32_t which, timespec* t) asm("sceKernelClockGettime");
+int32_t fakeClock(int32_t which, timespec* t) { CHECK(which == 0); return clock_gettime(CLOCK_REALTIME, t); }
+int sysctl(const int* name, unsigned words, void* p, size_t* n, const void* set, size_t size) {
+    CHECK(words == 2 && name[0] == 1 && name[1] == 37 && !set && !size && *n <= 256);  // kern.arandom
+    if (g_hollow) return 0;  // says it worked, and leaves nothing: what the emulator does
+    return g_noSysctl || getentropy(p, *n) ? -1 : 0;
+}
+int32_t sceKernelOpen(const char* path, int32_t flags, OrbisKernelMode) { CHECK(!strcmp(path, "/dev/urandom") && flags == 0); return g_noDevice ? int32_t(0x80020002) : open(path, O_RDONLY); }
+size_t sceKernelRead(int32_t f, void* p, size_t n) { return size_t(read(f, p, n)); }
+int32_t sceKernelClose(int32_t f) { return close(f); }
+
 int32_t sceNetCtlInit() { uses(int(ORBIS_SYSMODULE_INTERNAL_NETCTL)); return 0; }
-int32_t sceNetCtlGetInfo(int32_t what, OrbisNetCtlInfo* i) { uses(int(ORBIS_SYSMODULE_INTERNAL_NETCTL)); CHECK(what == 14); strcpy(i->ip_address, "192.168.1.20"); return 0; }
+int32_t sceNetCtlGetInfo(int32_t what, OrbisNetCtlInfo* i) { uses(int(ORBIS_SYSMODULE_INTERNAL_NETCTL)); CHECK(what == 14); if (!g_online) return int32_t(0x80412108); strcpy(i->ip_address, "192.168.1.20"); return 0; }
 int32_t sceUserServiceInitialize(void*) { uses(int(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE)); return 0; }
 int32_t sceUserServiceGetInitialUser(int32_t* u) { uses(int(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE)); *u = 0x10000001; return 0; }
 int32_t sceUserServiceGetForegroundUser(int32_t* u) { uses(int(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE)); *u = 0x10000001; return 0; }
@@ -142,8 +201,15 @@ static const Act kScript[] = {
     {300, 0x80000000u | ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_CROSS, 128},  // a system menu is in front: ignored
     {600, ORBIS_PAD_BUTTON_CROSS, 128},     // open the picture
     {1200, 0, 20}, {1210, 0, 20}, {1220, 0, 20},  // zoom in
-    {1500, ORBIS_PAD_BUTTON_CROSS, 128},    // preview
-    {2100, ORBIS_PAD_BUTTON_CROSS, 128},    // set
+    {1250, ORBIS_PAD_BUTTON_DOWN, 128}, {1260, ORBIS_PAD_BUTTON_DOWN, 128}, {1270, ORBIS_PAD_BUTTON_DOWN, 128},
+    {1280, ORBIS_PAD_BUTTON_DOWN, 128}, {1290, ORBIS_PAD_BUTTON_DOWN, 128}, {1300, ORBIS_PAD_BUTTON_DOWN, 128},
+    {1310, ORBIS_PAD_BUTTON_DOWN, 128}, {1320, ORBIS_PAD_BUTTON_DOWN, 128}, {1330, ORBIS_PAD_BUTTON_DOWN, 128},
+    {1350, ORBIS_PAD_BUTTON_CROSS, 128},    // advanced options
+    {1370, ORBIS_PAD_BUTTON_DOWN, 128}, {1390, ORBIS_PAD_BUTTON_CROSS, 128},  // draw: see below
+    {1600, ORBIS_PAD_BUTTON_CIRCLE, 128},
+    {1620, ORBIS_PAD_BUTTON_UP, 128}, {1630, ORBIS_PAD_BUTTON_UP, 128}, {1640, ORBIS_PAD_BUTTON_UP, 128}, {1650, ORBIS_PAD_BUTTON_UP, 128},
+    {1750, ORBIS_PAD_BUTTON_CROSS, 128},    // preview
+    {2300, ORBIS_PAD_BUTTON_CROSS, 128},    // set
 };
 int32_t scePadReadState(int32_t h, OrbisPadData* d) { uses(int(ORBIS_SYSMODULE_INTERNAL_PAD));
     CHECK(h == 9);
@@ -152,6 +218,14 @@ int32_t scePadReadState(int32_t h, OrbisPadData* d) { uses(int(ORBIS_SYSMODULE_I
     d->rightStick = {127, 128};
     for (const Act& a : kScript)
         if (g_submitted >= a.frame && g_submitted < a.frame + 4) { d->buttons = a.buttons; d->rightStick.y = a.ry; }
+    // A finger on the touchpad draws with R2 to the right, then with the pad pressed down.
+    const int t = int(g_submitted) - 1450;
+    if (t >= 0 && t < 110) {
+        d->touch.fingers = 1;
+        d->touch.touch[0].x = uint16_t(600 + std::min(t, 50) * 12);
+        d->touch.touch[0].y = uint16_t(300 + std::max(t - 55, 0) * 8);
+        d->buttons = t >= 5 && t < 50 ? ORBIS_PAD_BUTTON_R2 : t >= 60 && t < 105 ? ORBIS_PAD_BUTTON_TOUCH_PAD : 0;
+    }
     return 0;
 }
 }
@@ -166,15 +240,24 @@ static void shot(int b, const char* name) {
 static void onFlip(int b) {
     usleep(700);
     if (g_submitted == 550) shot(b, "ps4-1-browse.png");
-    if (g_submitted == 1450) shot(b, "ps4-2-edit.png");
-    if (g_submitted == 2050) shot(b, "ps4-3-preview.png");
-    if (g_submitted < 3000) return;
+    if (g_submitted == 1580) shot(b, "ps4-2-draw.png");
+    if (g_submitted == 2250) shot(b, "ps4-3-preview.png");
+    if (g_submitted < 3200) return;
     shot(b, "ps4-4-done.png");
     CHECK(!g_splash && g_prios >= 2);
     for (int size : {64, 128, 260, 440}) {
         std::vector<uint8_t> dds;
         Image im;
         CHECK(readFile(kRoot + "/profile/0x10000001/avatar" + std::to_string(size) + ".dds", dds, 1 << 20) && decodeDds(dds, im) && im.w == size);
+        if (size < 440) continue;
+        // Both lines are in the picture, and nothing beside them.
+        const auto inked = [&](float x, float y) {
+            const Pixel p = im.px[size_t(int(y * float(size)) * size + int(x * float(size)))], ink = kPenColors[6];
+            int far = 0;
+            for (int s = 0; s < 24; s += 8) far = std::max(far, std::abs(int(p >> s & 255) - int(ink >> s & 255)));
+            return far < 24;
+        };
+        CHECK(inked(0.87f, 0.5f) && inked(0.922f, 0.65f) && !inked(0.87f, 0.65f));
     }
     // Nothing but the app itself: no messages, and no files left behind.
     CHECK(g_popUps.empty());
@@ -210,7 +293,7 @@ static void* churn(void* seed) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3) return 2;
+    if (argc < 4) return 2;
     g_shots = argv[2];
     {
         int64_t before = g_direct;
@@ -262,6 +345,63 @@ int main(int argc, char** argv) {
         CHECK(i.st_size == 70001 && i.st_mtime == real.st_mtime && S_ISREG(i.st_mode));
         CHECK(readFile(path, all, 1 << 20) && all.size() == 70001);
         CHECK(fileInfo(kRoot, i) && S_ISDIR(i.st_mode) && !fileInfo(kRoot + "/none", i));
+    }
+    {  // The internet, with the console's own calls.
+        sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET);
+        sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NETCTL);
+        makeFolders(kRoot + "/web");
+        const TestServer server(argv[3], kRoot + "/web");
+        g_doors[0] = server.port;
+        g_doors[1] = server.mute;
+        g_doors[2] = 1;  // nobody is there
+        sceNetInit();
+        const auto ask = [](Web& w, const std::string& url) { Request q; q.url = url; q.limit = 8 << 20; return w.get(q); };
+        const auto says = [&](Web& w, const char* url, const char* why) {
+            const Reply r = ask(w, url);
+            const bool ok = r.status == 0 && r.problem.find(why) != std::string::npos;
+            if (!ok) printf("%s: %d \"%s\"\n", url, r.status, r.problem.c_str());
+            return ok;
+        };
+        ConsoleSockets net;
+        CHECK(std::abs(double(net.clock() - time(nullptr))) < 2 && net.millis() == double(g_micros) / 1000);
+        {
+            Web w(net, server.roots.data(), server.roots.size());
+            const Reply r = ask(w, "https://good.test/hello");
+            CHECK(r.status == 200 && std::string(r.body.begin(), r.body.end()) == "hello");
+            CHECK(ask(w, "https://good.test/big").body.size() == 3000000);
+            CHECK(says(w, "https://nowhere.test/", "DNS") && says(w, "https://blocked.test/", "DNS") && says(w, "https://home.test/", "DNS"));
+            CHECK(says(w, "https://refused.test/", "refused.test can't be reached"));
+            CHECK(says(w, "https://self.test/hello", "isn't secure"));
+            g_online = false;
+            CHECK(says(w, "https://other.test/", "isn't connected to the internet"));
+            g_online = true;
+            // Nobody is told about this server by the list that comes with the app.
+            Request q;
+            q.url = "https://good.test/hello";
+            q.limit = 100;
+            CHECK(fetchOnline(q).problem.find("isn't secure") != std::string::npos);
+        }
+        CHECK(g_sockets == 0 && g_resolvers == 0);
+        // Either source of random numbers will do, but there has to be one.
+        uint8_t a[128], b[128];
+        for (int k = 0; k < 4; k++) {
+            g_noSysctl = k & 1;
+            g_noDevice = k & 2;
+            memset(a, 0, 128);
+            memset(b, 0, 128);
+            CHECK(net.random(a, 128) == (k < 3) && (k == 3 || (net.random(b, 128) && memcmp(a, b, 128))));
+        }
+        g_noSysctl = g_noDevice = false;
+        // A call that claims to have worked and gave nothing doesn't count.
+        g_hollow = true;
+        memset(a, 0, 128);
+        memset(b, 0, 128);
+        CHECK(net.random(a, 128) && net.random(b, 128) && memcmp(a, b, 128));
+        g_noDevice = true;
+        memset(a, 0, 128);
+        CHECK(!net.random(a, 128));
+        g_hollow = g_noDevice = false;
+        g_loaded.clear();
     }
     // The menu files don't exist here: the report has to say so.
     makeFolders(kRoot + "/avatars");

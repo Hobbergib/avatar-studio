@@ -5,6 +5,17 @@
 
 namespace av {
 
+Rect intersect(const Rect& a, const Rect& b) {
+    int x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+    return {x, y, std::min(a.right(), b.right()) - x, std::min(a.bottom(), b.bottom()) - y};
+}
+Rect unite(const Rect& a, const Rect& b) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    int x = std::min(a.x, b.x), y = std::min(a.y, b.y);
+    return {x, y, std::max(a.right(), b.right()) - x, std::max(a.bottom(), b.bottom()) - y};
+}
+
 Image halve(const Image& s) {
     Image d(std::max(1, s.w / 2), std::max(1, s.h / 2));
     d.opaque = s.opaque;

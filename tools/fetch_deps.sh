@@ -16,6 +16,17 @@ clone libjpeg-turbo https://github.com/libjpeg-turbo/libjpeg-turbo     refs/tags
 clone libwebp       https://github.com/webmproject/libwebp             refs/tags/v1.5.0
 clone libjbc        https://github.com/bucanero/ps4-libjbc             835fe016ff0ae5dd89b9249f39cc0fe093fd07dd
 
+# Secure connections.
+if [ ! -d third_party/mbedtls ]; then
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "$tmp/mbedtls.tar.bz2" \
+    https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+  echo "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b  $tmp/mbedtls.tar.bz2" | sha256sum -c --quiet
+  tar xjf "$tmp/mbedtls.tar.bz2" -C "$tmp"
+  mv "$tmp/mbedtls-3.6.8" third_party/mbedtls
+  rm -rf "$tmp"
+fi
+
 # Three small files every PS4 app carries. The ones in the 0.5.4 toolchain list
 # a block of memory twice; these older ones, from the same project, are what
 # Apollo Save Tool ships and runs with on real consoles.

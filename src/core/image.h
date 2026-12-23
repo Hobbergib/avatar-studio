@@ -18,6 +18,16 @@ inline int redOf(Pixel p) { return int((p >> 16) & 255); }
 inline int greenOf(Pixel p) { return int((p >> 8) & 255); }
 inline int blueOf(Pixel p) { return int(p & 255); }
 
+struct Rect {
+    int x = 0, y = 0, w = 0, h = 0;
+    int right() const { return x + w; }
+    int bottom() const { return y + h; }
+    bool empty() const { return w <= 0 || h <= 0; }
+    Rect inset(int d) const { return {x + d, y + d, w - 2 * d, h - 2 * d}; }
+};
+Rect intersect(const Rect& a, const Rect& b);
+Rect unite(const Rect& a, const Rect& b);  // the smallest one around both
+
 struct Image {
     int w = 0, h = 0;
     bool opaque = true;   // every pixel has alpha 255

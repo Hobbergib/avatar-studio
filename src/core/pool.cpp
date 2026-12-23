@@ -23,7 +23,7 @@ bool startThread(pthread_t* t, void* (*fn)(void*), void* arg) {
     return rc == 0;
 }
 
-Pool::Pool(int workers) {
+Pool::Pool(int workers, bool background) : background_(background) {
     pthread_cond_init(&go_, nullptr);
     pthread_cond_init(&done_, nullptr);
     for (int i = 0; i < workers; i++) {
@@ -37,7 +37,11 @@ Pool::~Pool() {
     pthread_cond_destroy(&go_);
     pthread_cond_destroy(&done_);
 }
-void* Pool::entry(void* self) { static_cast<Pool*>(self)->work(); return nullptr; }
+void* Pool::entry(void* self) {
+    if (static_cast<Pool*>(self)->background_) rankBelowDrawing();
+    static_cast<Pool*>(self)->work();
+    return nullptr;
+}
 
 void Pool::drain(const std::function<void(int)>& fn, int n) {
     for (int i = next_++; i < n; i = next_++) fn(i);
@@ -65,6 +69,7 @@ void Pool::run(int n, const std::function<void(int)>& fn) {
         for (int i = 0; i < n; i++) fn(i);
         return;
     }
+    Lock turn(turn_);
     {
         Lock l(m_);
         fn_ = &fn;
