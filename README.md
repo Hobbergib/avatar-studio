@@ -2,7 +2,7 @@
 
 Change your PS4 profile picture on the console, using any image. For firmware 14.02 with GoldHEN.
 
-**Status:** version 1.00 crashed on opening on a real PS4 (CE-34878-0). 1.01 fixes a cause of that found in an emulator, and has not been run on a real PS4 yet. See [What has been tested](#what-has-been-tested).
+**Status:** version 1.00 crashed on opening on a real PS4 (CE-34878-0). 1.01 fixed one cause found in an emulator but still crashed on the console. 1.02 is a diagnostic build: it writes each start-up step, including each step of the GoldHEN sandbox escape, to `/data/avatars/start-log.txt` and to the system log, to show where it stops. See [What has been tested](#what-has-been-tested).
 
 ## Install
 
@@ -11,7 +11,7 @@ Change your PS4 profile picture on the console, using any image. For firmware 14
 3. Open Settings, Debug Settings, Game, Package Installer, and choose the file.
 4. Open Avatar Studio from the home screen.
 
-If it stops while opening, `/data/avatars/start-log.txt` says how far it got. No such file means it stopped before it could reach the console's folders.
+If it stops while opening, `/data/avatars/start-log.txt` says how far it got. The last line is the step it was on. No file at all means it stopped before start-up could write one (before the display opened); in that case the same steps are in the PS4 system log (klog).
 
 ## Use
 

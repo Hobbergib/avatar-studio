@@ -38,29 +38,45 @@ struct Before {  // what the app was, filled in by GoldHEN
     void *prison, *cdir, *jdir, *rdir;
 };
 
-// The older route, which most homebrew uses.
-bool viaKernelCalls() {
-    // Only go on if kernel calls really work: this must be a kernel address.
-    if ((jbc_krw_get_td() >> 47) != 0x1FFFF) return false;
-    jbc_cred c;
-    memset(&c, 0, sizeof c);
-    if (jbc_get_cred(&c) != 0 || jbc_jailbreak_cred(&c) != 0) return false;
-    return jbc_set_cred(&c) == 0;
-}
-
 }  // namespace
 
-bool leaveSandbox() {
-    if (outside()) return true;
+bool leaveSandbox(const std::function<void(const std::string&)>& log) {
+    auto say = [&](const std::string& m) { if (log) log(m); };
+    if (outside()) { say("already outside the sandbox"); return true; }
+    say("inside the sandbox, asking for access");
+
     BsdSigaction ignore = {kIgnore, 0, {}}, old = {};
     const bool changed = bsdSigaction(kSigsys, &ignore, &old) == 0;
-    if (goldhen(kVersion, nullptr) > 0) {
+    say(changed ? "SIGSYS set aside" : "could not set SIGSYS aside");
+
+    const int64_t version = goldhen(kVersion, nullptr);
+    say("GoldHEN version call returned " + std::to_string(version));
+    if (version > 0) {
         static Before before;
-        goldhen(kJailbreak, &before);
+        const int64_t r = goldhen(kJailbreak, &before);
+        say("GoldHEN jailbreak returned " + std::to_string(r));
     }
-    if (!outside()) viaKernelCalls();
+    say(outside() ? "GoldHEN gave access" : "no access yet, trying the kernel route");
+
+    if (!outside()) {
+        const uintptr_t td = jbc_krw_get_td();
+        say("kernel thread pointer " + (((td >> 47) == 0x1FFFF) ? std::string("looks right") : std::string("is not usable")));
+        if ((td >> 47) == 0x1FFFF) {
+            jbc_cred c;
+            memset(&c, 0, sizeof c);
+            const int got = jbc_get_cred(&c);
+            say("read credentials returned " + std::to_string(got));
+            if (got == 0 && jbc_jailbreak_cred(&c) == 0) {
+                const int set = jbc_set_cred(&c);
+                say("set credentials returned " + std::to_string(set));
+            }
+        }
+    }
+
     if (changed) bsdSigaction(kSigsys, &old, nullptr);
-    return outside();
+    const bool ok = outside();
+    say(ok ? "access granted" : "no access");
+    return ok;
 }
 
 }  // namespace av

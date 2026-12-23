@@ -20,7 +20,7 @@ constexpr int kFooterY = 1012;
 constexpr int kView = 760, kViewY = 180;
 constexpr int kPanelX = kLeft_ + kView + 96, kPanelW = kRight_ - kPanelX, kRowH = 78;
 
-constexpr const char* kVersion = "1.01";
+constexpr const char* kVersion = "1.02";
 
 enum class EditRow { Turn, Mirror, Brightness, Contrast, Saturation, BlackWhite, Shape, Backdrop, Count };
 

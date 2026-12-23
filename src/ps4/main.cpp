@@ -86,12 +86,18 @@ int main() {
     const std::string root = AV_TEST_FOLDER;
     s.places = {root + "/avatars", root + "/usb", root, root + "/data", root + "/shots"};
     s.store = {root + "/profile", root + "/home", root + "/avatars/backup"};
-#else
-    s.access = leaveSandbox();  // before any threads start, so that all of them benefit
 #endif
 
+    // Arm the on-disk log now, before leaving the sandbox: this is the app's
+    // own folder, writable either way, so a console that stops in the escape
+    // below still leaves the steps in /data/avatars/start-log.txt.
     makeFolders(s.places.inbox);
     g_startFile = s.places.inbox + "/start-log.txt";
+
+#ifndef AV_TEST_FOLDER
+    reached("about to leave the sandbox");
+    s.access = leaveSandbox([](const std::string& m) { reached("  sandbox: " + m); });  // before any threads start, so that all of them benefit
+#endif
     reached(s.access ? "console folders open" : "no access to the console folders");
 
     // Everything below lives as long as the app; the PS4 closes it for us.
