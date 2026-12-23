@@ -2,7 +2,7 @@
 
 Change your PS4 profile picture on the console, using any image. For firmware 14.02 with GoldHEN.
 
-**Status:** not yet seen working on a real PS4. Versions 1.00, 1.01 and 1.03 crashed on opening there. With 1.03 the app's own code did start: its first notification appeared. 1.04 sends every start-up step as a numbered notification, to find where it stops. See [What has been tested](#what-has-been-tested).
+**Status:** not yet seen working on a real PS4. Versions 1.00, 1.01, 1.03 and 1.04 crashed on opening there. The numbered notifications in 1.04 showed that it stopped at the first use of the display. The app never loaded the display library, which the console only does by itself for games. 1.05 loads it; that still has to be confirmed on a console. See [What has been tested](#what-has-been-tested).
 
 ## Install
 

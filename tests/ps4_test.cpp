@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <orbis/Sysmodule.h>
 #include <orbis/NetCtl.h>
 #include <orbis/Pad.h>
 #include <orbis/VideoOut.h>
@@ -97,17 +98,23 @@ int32_t sceKernelSendNotificationRequest(int32_t device, OrbisNotificationReques
 }
 int32_t sceKernelGetSystemSwVersion(OrbisKernelSwVersion* v) { strcpy(v->VersionString, "14.020.001"); return 0; }
 int scePthreadSetprio(pthread_t, int p) { CHECK(p > 700 && p <= 767); g_prios++; return 0; }
-int32_t sceVideoOutOpen(OrbisUserServiceUserId, int32_t, int32_t, const void*) { return g_videoError ? g_videoError : 3; }
-int32_t sceVideoOutAddFlipEvent(OrbisKernelEqueue, int32_t, void*) { return 0; }
-void sceVideoOutSetBufferAttribute(void*, uint32_t, uint32_t, uint32_t, uint32_t w, uint32_t h, uint32_t pitch) { CHECK(w == 1920 && h == 1080 && pitch == 1920); }
-int32_t sceVideoOutRegisterBuffers(int32_t, int32_t, void* const* b, int32_t n, const OrbisVideoOutBufferAttribute*) {
+// The console loads system libraries by itself for games only. In an app like
+// this one, the first call into a library it hasn't loaded ends the app.
+static std::map<int, bool> g_loaded;
+static uint32_t g_loadError = 0;
+uint32_t sceSysmoduleLoadModuleInternal(OrbisSysModuleInternal m) { if (g_loadError) return g_loadError; g_loaded[int(m)] = true; return 0; }
+static void uses(int m) { if (!g_loaded[m]) { g_loaded[m] = true; printf("a call into library 0x%08x, which is not loaded\n", unsigned(m)); CHECK(!"library loaded"); } }
+int32_t sceVideoOutOpen(OrbisUserServiceUserId, int32_t, int32_t, const void*) { uses(int(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT)); return g_videoError ? g_videoError : 3; }
+int32_t sceVideoOutAddFlipEvent(OrbisKernelEqueue, int32_t, void*) { uses(int(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT)); return 0; }
+void sceVideoOutSetBufferAttribute(void*, uint32_t, uint32_t, uint32_t, uint32_t w, uint32_t h, uint32_t pitch) { uses(int(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT)); CHECK(w == 1920 && h == 1080 && pitch == 1920); }
+int32_t sceVideoOutRegisterBuffers(int32_t, int32_t, void* const* b, int32_t n, const OrbisVideoOutBufferAttribute*) { uses(int(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT));
     CHECK(n == 2);
     for (int i = 0; i < 2; i++) { g_buffers[i] = static_cast<Pixel*>(b[i]); CHECK(reinterpret_cast<uintptr_t>(b[i]) % (2 << 20) == 0); }
     return 0;
 }
-int32_t sceVideoOutSetFlipRate(int32_t, int32_t) { return 0; }
-int32_t sceVideoOutGetFlipStatus(int32_t, OrbisVideoOutFlipStatus* s) { memset(s, 0, sizeof *s); s->flipArg = g_shown ? g_shown : -1; return 0; }
-int32_t sceVideoOutSubmitFlip(int32_t h, int32_t b, uint32_t mode, int64_t arg) {
+int32_t sceVideoOutSetFlipRate(int32_t, int32_t) { uses(int(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT)); return 0; }
+int32_t sceVideoOutGetFlipStatus(int32_t, OrbisVideoOutFlipStatus* s) { uses(int(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT)); memset(s, 0, sizeof *s); s->flipArg = g_shown ? g_shown : -1; return 0; }
+int32_t sceVideoOutSubmitFlip(int32_t h, int32_t b, uint32_t mode, int64_t arg) { uses(int(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT));
     CHECK(h == 3 && mode == 1 && b != g_lastBuffer && arg == g_submitted + 1);
     CHECK(g_shown == g_submitted);  // never draws on a buffer that is on screen
     g_lastBuffer = b;
@@ -116,16 +123,15 @@ int32_t sceVideoOutSubmitFlip(int32_t h, int32_t b, uint32_t mode, int64_t arg) 
     if (g_running) onFlip(b);
     return 0;
 }
-int32_t sceNetInit() { return 0; }
-int32_t sceNetCtlInit() { return 0; }
-int32_t sceNetCtlGetInfo(int32_t what, OrbisNetCtlInfo* i) { CHECK(what == 14); strcpy(i->ip_address, "192.168.1.20"); return 0; }
-uint32_t sceSysmoduleLoadModuleInternal(int) { return 0; }
-int32_t sceUserServiceInitialize(void*) { return 0; }
-int32_t sceUserServiceGetInitialUser(int32_t* u) { *u = 0x10000001; return 0; }
-int32_t sceUserServiceGetForegroundUser(int32_t* u) { *u = 0x10000001; return 0; }
-int32_t sceSystemServiceHideSplashScreen(void) { CHECK(g_submitted == 1); g_splash = false; return 0; }
-int32_t scePadInit(void) { return 0; }
-int32_t scePadOpen(int32_t u, int32_t, int32_t, void*) { CHECK(u == 0x10000001); return 9; }
+int32_t sceNetInit() { uses(int(ORBIS_SYSMODULE_INTERNAL_NET)); return 0; }
+int32_t sceNetCtlInit() { uses(int(ORBIS_SYSMODULE_INTERNAL_NETCTL)); return 0; }
+int32_t sceNetCtlGetInfo(int32_t what, OrbisNetCtlInfo* i) { uses(int(ORBIS_SYSMODULE_INTERNAL_NETCTL)); CHECK(what == 14); strcpy(i->ip_address, "192.168.1.20"); return 0; }
+int32_t sceUserServiceInitialize(void*) { uses(int(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE)); return 0; }
+int32_t sceUserServiceGetInitialUser(int32_t* u) { uses(int(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE)); *u = 0x10000001; return 0; }
+int32_t sceUserServiceGetForegroundUser(int32_t* u) { uses(int(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE)); *u = 0x10000001; return 0; }
+int32_t sceSystemServiceHideSplashScreen(void) { uses(int(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE)); CHECK(g_submitted == 1); g_splash = false; return 0; }
+int32_t scePadInit(void) { uses(int(ORBIS_SYSMODULE_INTERNAL_PAD)); return 0; }
+int32_t scePadOpen(int32_t u, int32_t, int32_t, void*) { uses(int(ORBIS_SYSMODULE_INTERNAL_PAD)); CHECK(u == 0x10000001); return 9; }
 
 // What the person does, by frame. Frames are about 1 ms apart here, so the
 // waits leave room for work in the background.
@@ -137,7 +143,7 @@ static const Act kScript[] = {
     {1500, ORBIS_PAD_BUTTON_CROSS, 128},    // preview
     {2100, ORBIS_PAD_BUTTON_CROSS, 128},    // set
 };
-int32_t scePadReadState(int32_t h, OrbisPadData* d) {
+int32_t scePadReadState(int32_t h, OrbisPadData* d) { uses(int(ORBIS_SYSMODULE_INTERNAL_PAD));
     CHECK(h == 9);
     d->connected = 1;
     d->leftStick = {130, 124};  // a slightly worn stick
@@ -274,6 +280,9 @@ int main(int argc, char** argv) {
         g_videoError = int(0x80290009);
         CHECK(!v.open(&problem) && problem == "sceVideoOutOpen 0x80290009");
         g_videoError = 0;
+        g_loadError = 0x80020002;
+        CHECK(!v.open(&problem) && problem == "loading libSceVideoOut 0x80020002");
+        g_loadError = 0;
         v.drawOver("nothing to draw on");  // must not touch missing buffers
     }
     {  // What the console hands a crashed program, in its own layout.

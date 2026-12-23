@@ -10,7 +10,8 @@ namespace av {
 class Video {
 public:
     // On failure, problem says which call it was and what the console answered.
-    bool open(std::string* problem = nullptr);
+    // say, if given, hears about each step before the next one starts.
+    bool open(std::string* problem = nullptr, void (*say)(const std::string& step) = nullptr);
     // Brings the hidden buffer up to date with the canvas, then shows it at
     // the next refresh. Waits while the previous frame hasn't been shown.
     void show(const Pixel* canvas, const std::vector<int>& changed, Pool& pool);

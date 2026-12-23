@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <emmintrin.h>
+#include <orbis/Sysmodule.h>
 #include <orbis/VideoOut.h>
 #include <orbis/libkernel.h>
 
@@ -63,15 +64,23 @@ void Video::drawOver(const char* text) {
     if (shown()) flip();  // in case neither buffer was on the TV yet; never waits
 }
 
-bool Video::open(std::string* problem) {
+bool Video::open(std::string* problem, void (*say)(const std::string&)) {
     const auto failed = [&](const char* call, int code) {
         char hex[16];
         snprintf(hex, sizeof hex, " 0x%08x", unsigned(code));
         if (problem) *problem = std::string(call) + hex;
         return false;
     };
+    const auto step = [&](const char* s) { if (say) say(s); };
+    // The console loads system libraries by itself for games only. This app is
+    // packaged as a non-game one, and there the first call into a library that
+    // isn't loaded ends the app.
+    const auto loaded = int(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_VIDEO_OUT));
+    if (loaded < 0) return failed("loading libSceVideoOut", loaded);
+    step("display library loaded. Next: open the display");
     handle_ = sceVideoOutOpen(ORBIS_VIDEO_USER_MAIN, ORBIS_VIDEO_OUT_BUS_MAIN, 0, nullptr);
     if (handle_ < 0) return failed("sceVideoOutOpen", handle_);
+    step("display opened. Next: its memory");
     OrbisKernelEqueue q;
     int code = sceKernelCreateEqueue(&q, "avatar studio");
     if (code < 0) return failed("sceKernelCreateEqueue", code);
@@ -88,6 +97,7 @@ bool Video::open(std::string* problem) {
         buffers_[i] = reinterpret_cast<Pixel*>(static_cast<char*>(at) + kFrame * size_t(i));
         stale_[i].assign(size_t(Renderer::kCols * Renderer::kRows), true);
     }
+    step("display memory ready. Next: use it");
     OrbisVideoOutBufferAttribute attr = {};
     sceVideoOutSetBufferAttribute(&attr, 0x80000000 /* 8-bit sRGB */, 1 /* linear */, 0 /* 16:9 */, kScreenW, kScreenH, kScreenW);
     void* list[2] = {buffers_[0], buffers_[1]};

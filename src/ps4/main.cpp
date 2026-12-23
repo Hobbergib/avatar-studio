@@ -77,17 +77,18 @@ int main() {
     for (OrbisSysModuleInternal m : {ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE, ORBIS_SYSMODULE_INTERNAL_USER_SERVICE, ORBIS_SYSMODULE_INTERNAL_PAD,
                        ORBIS_SYSMODULE_INTERNAL_NET, ORBIS_SYSMODULE_INTERNAL_NETCTL})
         loaded += " " + code(int32_t(sceSysmoduleLoadModuleInternal(m)));
-    reached("system parts:" + loaded + ". Next: display");
+    reached("system parts:" + loaded + ". Next: display library");
 
     auto* video = new Video;
     std::string problem;
-    if (!video->open(&problem)) {
+    if (!video->open(&problem, reached)) {
         reached("could not open the display: " + problem);
         for (;;) sceKernelUsleep(1000000);  // leaving main may look like a crash
     }
+    reached("display set up. Next: first text on the TV");
     showStartLogOn(video);
     sceSystemServiceHideSplashScreen();
-    reached("display open. Next: network");
+    reached("text on the TV. Next: network");
 
     const int32_t net = sceNetInit(), control = sceNetCtlInit();
     reached("network: " + code(net) + " " + code(control) + ". Next: user");
