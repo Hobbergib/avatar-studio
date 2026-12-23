@@ -35,14 +35,6 @@ In the editor, the left stick moves the picture, the right stick zooms, and the 
 - **Background** offers plain colours, 12 landscapes and 12 patterns.
 - **Advanced options** adds drawing with five pens and an eraser, other pictures as stickers, and layers to move forward or back.
 
-## Good to know
-
-- The picture changes on this console only. Other people on PSN don't see it, and signing in to PSN can bring the old one back.
-- If the old picture still shows, sign out of the profile and back in, or restart the PS4.
-- To go back, press OPTIONS on the first screen, then Restore original avatar. The app saves it in `/data/avatars/backup` before the first change.
-- Many pictures on Wallhaven belong to someone. That's fine for your own profile, but check before you publish them elsewhere.
-- A test version switched a PS4 off once, on entering a folder of screenshots. The cause isn't proven, but the app now [handles such folders far more gently](docs/design.md#the-crash-in-a-folder-of-screenshots).
-
 ## Build
 
 Needs Linux with clang 18, lld, make, curl and git, and a processor with AVX for the tests. The tests also need openssl and Python 3 with Pillow and NumPy.
