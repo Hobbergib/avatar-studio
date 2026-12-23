@@ -66,3 +66,7 @@ The app contains these. Their licences are in the folder [licenses](licenses).
 - Mozilla's list of trusted certificates, from [certifi](https://github.com/certifi/python-certifi), in a smaller form. Mozilla Public License 2.0.
 
 The photos in the picture above are free to use: the cat by Stefan van der Walt and the coffee by Rachel Michetti (CC0), the rocket by SpaceX and the galaxies by NASA (public domain). This app isn't connected with Wallhaven or Sony.
+
+## AI disclaimer
+
+This app was made with AI. Claude, by Anthropic, wrote the code and the texts, and the code draws the icon and the built-in backgrounds. The owner of this repository directed the work and tried the app on a real PS4. Use it at your own risk.
