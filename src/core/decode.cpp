@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <sys/stat.h>
 
 extern "C" {
 #include <jpeglib.h>
@@ -17,6 +16,8 @@ extern "C" {
 }
 #include <webp/decode.h>
 #include <webp/demux.h>
+
+#include "file_info.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
@@ -312,8 +313,8 @@ bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t maxByte
     // Plain calls: the PS4 toolchain's fopen isn't safe on several threads.
     int f = open(path.c_str(), O_RDONLY);
     if (f < 0) return false;
-    struct stat st;
-    bool ok = fstat(f, &st) == 0 && S_ISREG(st.st_mode) && uint64_t(st.st_size) <= maxBytes;
+    FileInfo st;
+    bool ok = fileInfo(f, st) && S_ISREG(st.st_mode) && uint64_t(st.st_size) <= maxBytes;
     if (ok) {
         out.resize(size_t(st.st_size));
         for (size_t at = 0; ok && at < out.size();) {
@@ -327,8 +328,8 @@ bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t maxByte
 }
 
 DecodeError decodeFile(const std::string& path, int maxSide, Image& out) {
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0) return DecodeError::CannotRead;
+    FileInfo st;
+    if (!fileInfo(path, st)) return DecodeError::CannotRead;
     if (uint64_t(st.st_size) > kMaxFile) return DecodeError::TooLarge;
     std::vector<uint8_t> data;
     if (!readFile(path, data, kMaxFile)) return DecodeError::CannotRead;

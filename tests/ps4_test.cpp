@@ -19,6 +19,7 @@
 
 #include "../src/core/decode.h"
 #include "../src/core/dds.h"
+#include "../src/core/file_info.h"
 #include "../src/core/store.h"
 #include "../src/ps4/menu_report.h"
 #include "../src/ps4/video.h"
@@ -39,7 +40,21 @@ static uint64_t g_micros = 5000000;
 static bool g_running = false, g_splash = true;
 static void onFlip(int buffer);
 
+// The PS4's file info, byte for byte: 2-byte mode and link count, size at byte 72.
+static int32_t consoleInfo(int failed, const struct stat& s, void* out) {
+    if (failed) return int32_t(0x80020002);
+    unsigned char b[120] = {};
+    auto put = [&](size_t at, auto v) { memcpy(b + at, &v, sizeof v); };
+    put(0, uint32_t(s.st_dev)); put(4, uint32_t(s.st_ino)); put(8, uint16_t(s.st_mode)); put(10, uint16_t(s.st_nlink));
+    put(24, s.st_atim); put(40, s.st_mtim); put(56, s.st_ctim);
+    put(72, int64_t(s.st_size)); put(80, int64_t(s.st_blocks)); put(88, uint32_t(s.st_blksize));
+    memcpy(out, b, sizeof b);
+    return 0;
+}
+
 extern "C" {
+int32_t sceKernelStat(const char* path, OrbisKernelStat* out) { struct stat s; int bad = stat(path, &s); return consoleInfo(bad, s, out); }
+int32_t sceKernelFstat(int32_t f, OrbisKernelStat* out) { struct stat s; int bad = fstat(f, &s); return consoleInfo(bad, s, out); }
 size_t sceKernelGetDirectMemorySize() { return size_t(5) << 30; }
 int32_t sceKernelAllocateDirectMemory(off_t, off_t, size_t n, size_t align, int32_t, off_t* out) {
     static std::atomic<int64_t> next{0};
@@ -143,6 +158,8 @@ static void onFlip(int b) {
         Image im;
         CHECK(readFile(kRoot + "/profile/0x10000001/avatar" + std::to_string(size) + ".dds", dds, 1 << 20) && decodeDds(dds, im) && im.w == size);
     }
+    std::vector<uint8_t> log;
+    CHECK(readFile(kRoot + "/avatars/start-log.txt", log, 4096) && std::string(log.begin(), log.end()).find("first screen shown") != std::string::npos);
     printf("ps4: %d checks, %d failed\n", g_checks, g_failed);
     fflush(stdout);
     _exit(g_failed ? 1 : 0);  // the app never ends by itself
@@ -204,6 +221,18 @@ int main(int argc, char** argv) {
             v.show(canvas.data(), changed, pool);
             CHECK(!memcmp(g_buffers[g_lastBuffer], canvas.data(), canvas.size() * 4));
         }
+    }
+    {  // File info in the console's layout.
+        makeFolders(kRoot);
+        const std::string path = kRoot + "/info.bin";
+        std::ofstream(path, std::ios::binary) << std::string(70001, 'x');
+        struct stat real;
+        FileInfo i;
+        std::vector<uint8_t> all;
+        CHECK(stat(path.c_str(), &real) == 0 && fileInfo(path, i));
+        CHECK(i.st_size == 70001 && i.st_mtime == real.st_mtime && S_ISREG(i.st_mode));
+        CHECK(readFile(path, all, 1 << 20) && all.size() == 70001);
+        CHECK(fileInfo(kRoot, i) && S_ISDIR(i.st_mode) && !fileInfo(kRoot + "/none", i));
     }
     // The menu files don't exist here: the report has to say so.
     makeFolders(kRoot + "/avatars");

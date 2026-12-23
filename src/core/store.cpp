@@ -11,6 +11,7 @@
 
 #include "dds.h"
 #include "decode.h"
+#include "file_info.h"
 
 namespace av {
 namespace {
@@ -25,8 +26,8 @@ const char kDoneMark[] = "complete";
 const char kOursMark[] = "applied";
 
 bool exists(const std::string& p) {
-    struct stat st;
-    return stat(p.c_str(), &st) == 0;
+    FileInfo st;
+    return fileInfo(p, st);
 }
 
 uint64_t fingerprint(const std::vector<uint8_t>& d) {
@@ -154,8 +155,8 @@ bool Store::writeWhole(const std::string& path, const std::vector<uint8_t>& data
     ok = close(fd) == 0 && ok;
     if (!ok) { errno = e; return false; }
     chmod(path.c_str(), 0777);
-    struct stat st;
-    return stat(path.c_str(), &st) == 0 && size_t(st.st_size) == data.size();
+    FileInfo st;
+    return fileInfo(path, st) && size_t(st.st_size) == data.size();
 }
 
 // Writes every file next to its destination first, and only swaps them in

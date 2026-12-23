@@ -5,21 +5,22 @@
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
-#include <sys/stat.h>
+
+#include "file_info.h"
 
 namespace av {
 namespace {
 
 bool isFolder(const std::string& p) {
-    struct stat st;
-    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    FileInfo st;
+    return fileInfo(p, st) && S_ISDIR(st.st_mode);
 }
 
 // The console keeps empty /mnt/usbN folders around; a drive has its own device.
 bool usbPresent(const std::string& p, const std::string& parent) {
-    struct stat a, b;
-    if (stat(p.c_str(), &a) != 0 || !S_ISDIR(a.st_mode)) return false;
-    if (stat(parent.c_str(), &b) == 0 && a.st_dev != b.st_dev) return true;
+    FileInfo a, b;
+    if (!fileInfo(p, a) || !S_ISDIR(a.st_mode)) return false;
+    if (fileInfo(parent, b) && a.st_dev != b.st_dev) return true;
     DIR* d = opendir(p.c_str());
     if (!d) return false;
     bool any = false;
@@ -80,8 +81,8 @@ Listing Lister::listFolder(const std::string& path, bool newestFirst) {
         Entry x;
         x.name = name;
         x.path = path + (path.back() == '/' ? "" : "/") + name;
-        struct stat st;
-        if (stat(x.path.c_str(), &st) != 0) continue;
+        FileInfo st;
+        if (!fileInfo(x.path, st)) continue;
         x.folder = S_ISDIR(st.st_mode);
         x.size = x.folder ? 0 : int64_t(st.st_size);
         x.modified = int64_t(st.st_mtime);

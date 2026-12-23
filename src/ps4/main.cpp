@@ -1,5 +1,7 @@
 #include <cmath>
 #include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <orbis/Net.h>
 #include <orbis/NetCtl.h>
@@ -10,6 +12,7 @@
 #include <orbis/libkernel.h>
 
 #include "../ui/app.h"
+#include "../ui/layout.h"
 #include "menu_report.h"
 #include "sandbox.h"
 #include "video.h"
@@ -47,6 +50,19 @@ static Pad readPad(int handle) {
     return p;
 }
 
+// How far starting up got, in case it stops on someone's console. Goes to the
+// system log and, once we can write there, to a file they can copy.
+static std::string g_startLog, g_startFile;
+static void reached(const std::string& step) {
+    g_startLog += step + "\n";
+    sceKernelDebugOutText(0, ("Avatar Studio: " + step + "\n").c_str());
+    if (g_startFile.empty()) return;
+    const int f = open(g_startFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (f < 0) return;
+    if (write(f, g_startLog.data(), g_startLog.size()) < 0) g_startFile.clear();  // the app works without it
+    close(f);
+}
+
 int main() {
     for (OrbisSysModuleInternal m : {ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE, ORBIS_SYSMODULE_INTERNAL_USER_SERVICE, ORBIS_SYSMODULE_INTERNAL_PAD,
                        ORBIS_SYSMODULE_INTERNAL_NET, ORBIS_SYSMODULE_INTERNAL_NETCTL})
@@ -61,9 +77,10 @@ int main() {
 
     Video video;
     if (!video.open()) {
-        sceKernelDebugOutText(0, "Avatar Studio: could not open the display\n");
+        reached("could not open the display");
         return 1;
     }
+    reached(std::string("version ") + kVersion + ", display open");
     Services s;
 #ifdef AV_TEST_FOLDER  // tests/ps4_test.cpp
     const std::string root = AV_TEST_FOLDER;
@@ -72,6 +89,10 @@ int main() {
 #else
     s.access = leaveSandbox();  // before any threads start, so that all of them benefit
 #endif
+
+    makeFolders(s.places.inbox);
+    g_startFile = s.places.inbox + "/start-log.txt";
+    reached(s.access ? "console folders open" : "no access to the console folders");
 
     // Everything below lives as long as the app; the PS4 closes it for us.
     auto* pool = new Pool(4);
@@ -87,6 +108,7 @@ int main() {
     fonts->setFallbacks({font + "SST-Roman.otf", font + "SSTJpPro-Regular.otf", font + "DFHEI5-SONY.ttf", font + "e046323ms.ttf"});
 
     auto* app = new App(s, *fonts, *pool);
+    reached("profiles read");
     double last = millis();
     for (bool first = true;; first = false) {
         const double now = millis();
@@ -95,6 +117,8 @@ int main() {
         app->draw(*frame);
         video.show(renderer->canvas(), renderer->paint(*frame), *pool);
         fonts->endFrame();
-        if (first) sceSystemServiceHideSplashScreen();
+        if (!first) continue;
+        sceSystemServiceHideSplashScreen();
+        reached("first screen shown");
     }
 }

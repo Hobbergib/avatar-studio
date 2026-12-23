@@ -88,7 +88,7 @@ test: $(addprefix test-,$(SUITES)) test-ui test-ps4
 # ---- PS4 -------------------------------------------------------------------
 
 TITLE      := Avatar Studio
-VERSION    := 1.00
+VERSION    := 1.01
 TITLE_ID   := AVST00001
 CONTENT_ID := IV0000-$(TITLE_ID)_00-AVATARSTUDIO0000
 

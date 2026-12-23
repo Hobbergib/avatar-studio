@@ -2,7 +2,7 @@
 
 Change your PS4 profile picture on the console, using any image. For firmware 14.02 with GoldHEN.
 
-**Status:** version 1.00 has not been run on a real PS4 yet. See [What has been tested](#what-has-been-tested).
+**Status:** version 1.00 crashed on opening on a real PS4 (CE-34878-0). 1.01 fixes a cause of that found in an emulator, and has not been run on a real PS4 yet. See [What has been tested](#what-has-been-tested).
 
 ## Install
 
@@ -10,6 +10,8 @@ Change your PS4 profile picture on the console, using any image. For firmware 14
 2. Load GoldHEN.
 3. Open Settings, Debug Settings, Game, Package Installer, and choose the file.
 4. Open Avatar Studio from the home screen.
+
+If it stops while opening, `/data/avatars/start-log.txt` says how far it got. No such file means it stopped before it could reach the console's folders.
 
 ## Use
 
@@ -67,6 +69,8 @@ The package is written to `build/avatar-studio.pkg`. The tests save a screenshot
 ## What has been tested
 
 On a computer: every image format, damaged files, the avatar files (read back by a second program), interrupted and failed writes, every screen, and the PS4 program's start-up, input, display and saving code against stand-ins for the system calls. The package passes the toolchain's signature and hash checks.
+
+In the shadPS4 emulator: the finished program opening, reading a profile and pictures, using the system font files (other fonts in their place), setting an avatar and restoring the original.
 
 Not tested: anything that needs the console itself. That includes GoldHEN's sandbox access on 14.02, how soon the menu shows the new picture, real speed, and the menu report.
 
