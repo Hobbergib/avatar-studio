@@ -1,6 +1,7 @@
 // What the app is doing while it opens, in case it stops on someone's console.
-// Each step goes on the TV, to the system log and to a text file on every USB
-// drive, so a phone photo or the drive is enough to see where it stopped.
+// Each step gets a number and goes out as a notification, on the TV, to the
+// system log and to a text file on every USB drive. Notifications come first:
+// they need no display and no files, and stay up when the app is gone.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -10,11 +11,12 @@
 namespace av {
 class Video;
 
-void startLog(const Places& places);  // where the drives and the inbox are
+void reached(const std::string& step);
+// From here on the log is also saved on the drives and in the inbox. Returns
+// in how many places that worked.
+int saveStartLogIn(const Places& places);
 void showStartLogOn(Video* tv);
 void startLogDone();  // the app's own screens take over; a crash still shows
-void reached(const std::string& step);
-void popUp(const std::string& message);  // a notification: needs no display and no files
 
 // From here on a crash is written to the log and stays on the TV, instead of
 // the console closing the app with only an error code.

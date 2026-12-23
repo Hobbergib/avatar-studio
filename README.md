@@ -2,7 +2,7 @@
 
 Change your PS4 profile picture on the console, using any image. For firmware 14.02 with GoldHEN.
 
-**Status:** not yet seen working on a real PS4. Versions 1.00 and 1.01 crashed on opening there (CE-34878-0). 1.03 replaces parts of the package that differed from homebrew known to run on consoles, which may or may not be the cause. It also shows what it is doing while it opens. See [What has been tested](#what-has-been-tested).
+**Status:** not yet seen working on a real PS4. Versions 1.00, 1.01 and 1.03 crashed on opening there. With 1.03 the app's own code did start: its first notification appeared. 1.04 sends every start-up step as a numbered notification, to find where it stops. See [What has been tested](#what-has-been-tested).
 
 ## Install
 
@@ -11,13 +11,12 @@ Change your PS4 profile picture on the console, using any image. For firmware 14
 3. Open Settings, Debug Settings, Game, Package Installer, and choose the file.
 4. Open Avatar Studio from the home screen.
 
-If it stops while opening, leave the USB drive plugged in and open it again:
+If it stops while opening, wait until no more notifications appear at the top of the screen. Each one is a numbered step, and the last number says where it stopped.
 
-- Each step shows on the TV for a moment and is written to `avatar-studio-log.txt` on the drive, and to `/data/avatars/start-log.txt`. The last line says what it was doing.
-- After a crash the TV keeps showing a report. Take a photo, then press the PS button and close the app.
-- If there is no "version 1.03 started" notification, no text on the TV and no file, it most likely stopped before any of the app's own code ran.
+- The same steps show on the TV and are written to `avatar-studio-log.txt` on a USB drive and to `/data/avatars/start-log.txt`, if the console allows that at that point.
+- After a crash the app can notice, the TV keeps showing a report. Take a photo, then press the PS button and close the app.
 
-Showing the steps makes opening take a few seconds longer.
+Each step is held for a moment, so opening takes about a minute in this version.
 
 ## Use
 

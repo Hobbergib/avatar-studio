@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -188,7 +189,12 @@ static void onFlip(int b) {
     CHECK(log.find("version 1.") != std::string::npos && log.find("first screen shown") != std::string::npos);
     CHECK(textOf(kRoot + "/avatars/start-log.txt") == log);
     CHECK(access((kRoot + "/usb1/avatar-studio-log.txt").c_str(), F_OK) != 0);
-    CHECK(g_popUps.find("started") != std::string::npos);
+    // Every step is also a numbered notification, which gets through when the files and the TV don't.
+    CHECK(g_popUps == log && g_popUps.rfind("1. Avatar Studio version 1.", 0) == 0);
+    int steps = 0;
+    std::istringstream each(g_popUps);
+    for (std::string line; std::getline(each, line);) CHECK(line.rfind(std::to_string(++steps) + ". ", 0) == 0 && line.size() < 120);
+    CHECK(steps >= 9 && g_popUps.find("log saved in 2 places") != std::string::npos);
     printf("ps4: %d checks, %d failed\n", g_checks, g_failed);
     fflush(stdout);
     _exit(g_failed ? 1 : 0);  // the app never ends by itself

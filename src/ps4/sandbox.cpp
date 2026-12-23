@@ -40,32 +40,32 @@ struct Before {  // what the app was, filled in by GoldHEN
 bool leaveSandbox(const std::function<void(const std::string&)>& log) {
     auto say = [&](const std::string& m) { if (log) log(m); };
     if (outside()) { say("already outside the sandbox"); return true; }
-    say("inside the sandbox, asking for access");
+    say("inside the sandbox. Next: set SIGSYS aside");
 
     BsdSigaction ignore = {kIgnore, 0, {}}, old = {};
     const bool changed = bsdSigaction(kSigsys, &ignore, &old) == 0;
-    say(changed ? "SIGSYS set aside" : "could not set SIGSYS aside");
+    say(std::string(changed ? "SIGSYS set aside" : "could not set SIGSYS aside") + ". Next: ask GoldHEN for its version");
 
     const int64_t version = goldhen(kVersion, nullptr);
-    say("GoldHEN version call returned " + std::to_string(version));
+    say("GoldHEN version: " + std::to_string(version) + (version > 0 ? ". Next: ask GoldHEN for access" : ". Next: look around"));
     if (version > 0) {
         static Before before;
         const int64_t r = goldhen(kJailbreak, &before);
-        say("GoldHEN jailbreak returned " + std::to_string(r));
+        say("GoldHEN answered " + std::to_string(r) + ". Next: look around");
     }
-    say(outside() ? "GoldHEN gave access" : "no access yet, trying the kernel route");
+    say(outside() ? "GoldHEN gave access" : "no access yet. Next: find the kernel thread");
 
     if (!outside()) {
         const uintptr_t td = jbc_krw_get_td();
-        say("kernel thread pointer " + (((td >> 47) == 0x1FFFF) ? std::string("looks right") : std::string("is not usable")));
+        say((td >> 47) == 0x1FFFF ? "kernel thread found. Next: read credentials" : "kernel thread not found");
         if ((td >> 47) == 0x1FFFF) {
             jbc_cred c;
             memset(&c, 0, sizeof c);
             const int got = jbc_get_cred(&c);
-            say("read credentials returned " + std::to_string(got));
+            say("read credentials: " + std::to_string(got) + ". Next: set credentials");
             if (got == 0 && jbc_jailbreak_cred(&c) == 0) {
                 const int set = jbc_set_cred(&c);
-                say("set credentials returned " + std::to_string(set));
+                say("set credentials: " + std::to_string(set));
             }
         }
     }

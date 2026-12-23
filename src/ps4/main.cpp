@@ -58,18 +58,20 @@ static std::string code(int32_t c) {
 }
 
 int main() {
-    popUp(std::string("version ") + kVersion + " started");  // first, so that not seeing it means something
+    // Each step says how the last one went and what comes next, so the last
+    // one seen is what the app was doing when it stopped.
+    reached(std::string("Avatar Studio version ") + kVersion + " started. Next: crash watch");
+    watchForCrashes();
+    reached("crash watch on. Next: folders");
+
     Services s;
 #ifdef AV_TEST_FOLDER  // tests/ps4_test.cpp
     const std::string root = AV_TEST_FOLDER;
     s.places = {root + "/avatars", root + "/usb", root, root + "/data", root + "/shots"};
     s.store = {root + "/profile", root + "/home", root + "/avatars/backup"};
 #endif
-    // Each step says how the last one went and what comes next, so the end of
-    // the log is what the app was doing when it stopped.
-    startLog(s.places);
-    watchForCrashes();
-    reached(std::string("Avatar Studio version ") + kVersion + " started. Next: system parts");
+    const int saved = saveStartLogIn(s.places);
+    reached("log saved in " + std::to_string(saved) + " places. Next: system parts");
 
     std::string loaded;
     for (OrbisSysModuleInternal m : {ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE, ORBIS_SYSMODULE_INTERNAL_USER_SERVICE, ORBIS_SYSMODULE_INTERNAL_PAD,
@@ -77,16 +79,15 @@ int main() {
         loaded += " " + code(int32_t(sceSysmoduleLoadModuleInternal(m)));
     reached("system parts:" + loaded + ". Next: display");
 
-    static Video video;
+    auto* video = new Video;
     std::string problem;
-    if (!video.open(&problem)) {
+    if (!video->open(&problem)) {
         reached("could not open the display: " + problem);
-        popUp("could not open the display: " + problem);
         for (;;) sceKernelUsleep(1000000);  // leaving main may look like a crash
     }
-    showStartLogOn(&video);
-    reached("display open. Next: network");
+    showStartLogOn(video);
     sceSystemServiceHideSplashScreen();
+    reached("display open. Next: network");
 
     const int32_t net = sceNetInit(), control = sceNetCtlInit();
     reached("network: " + code(net) + " " + code(control) + ". Next: user");
@@ -100,7 +101,7 @@ int main() {
     reached("controller: " + code(padReady) + " " + code(pad) + ". Next: access to the console folders");
 
 #ifndef AV_TEST_FOLDER
-    s.access = leaveSandbox([](const std::string& m) { reached("  " + m); });  // before any thread that needs the folders
+    s.access = leaveSandbox([](const std::string& m) { reached(m); });  // before any thread that needs the folders
 #endif
     reached(std::string(s.access ? "console folders open" : "no access to the console folders") + ". Next: fonts and profiles");
 
@@ -125,7 +126,7 @@ int main() {
         app->tick(float(now - last) / 1000, readPad(pad));
         last = now;
         app->draw(*frame);
-        video.show(renderer->canvas(), renderer->paint(*frame), *pool);
+        video->show(renderer->canvas(), renderer->paint(*frame), *pool);
         fonts->endFrame();
         if (!first) continue;
         startLogDone();

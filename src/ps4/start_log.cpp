@@ -24,6 +24,8 @@ size_t g_used = 0;
 constexpr size_t kForCrash = 1024;  // room kept for a crash report
 char g_files[9][256];
 Places g_places;
+bool g_saving = false;
+int g_step = 0;
 Video* g_tv = nullptr;
 bool g_starting = true;
 
@@ -35,14 +37,17 @@ void add(const char* line, size_t limit) {
     g_text[g_used] = 0;
 }
 
-void save() {
+int save() {
+    int places = 0;
     for (const char* path : g_files) {
         if (!*path) continue;
         const int f = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (f < 0) continue;
-        if (write(f, g_text, g_used) >= 0) fsync(f);  // onto the drive now, in case the next step is the last
+        if (write(f, g_text, g_used) == ssize_t(g_used)) places++;
+        fsync(f);  // onto the drive now, in case the next step is the last
         close(f);
     }
+    return places;
 }
 
 // Looked up at every step: some places only open up after the sandbox step.
@@ -56,12 +61,12 @@ void findFiles() {
     }
 }
 
-void notify(const char* title, const char* message) {
+void notify(const char* message) {
     static OrbisNotificationRequest r;  // 3 KB
     memset(&r, 0, sizeof r);
     r.type = NotificationRequest;
     r.targetId = -1;
-    snprintf(r.message, sizeof r.message, "%s: %s", title, message);
+    snprintf(r.message, sizeof r.message, "%s", message);
     sceKernelSendNotificationRequest(0, &r, sizeof r, 0);
 }
 
@@ -92,23 +97,33 @@ bool afterCall(uintptr_t at, uintptr_t begin) {
 
 }  // namespace
 
-void startLog(const Places& places) { g_places = places; }
-void showStartLogOn(Video* tv) { g_tv = tv; }
+int saveStartLogIn(const Places& places) {
+    g_places = places;
+    g_saving = true;
+    findFiles();
+    return save();
+}
+void showStartLogOn(Video* tv) {
+    g_tv = tv;
+    tv->showText(g_text);
+}
 void startLogDone() { g_starting = false; }
 
 void reached(const std::string& step) {
-    add(step.c_str(), sizeof g_text - kForCrash);
-    sceKernelDebugOutText(0, ("Avatar Studio: " + step + "\n").c_str());
-    findFiles();
-    save();
-    if (!g_tv || !g_starting) return;
-    g_tv->showText(g_text);
+    const std::string line = std::to_string(++g_step) + ". " + step;
+    notify(line.c_str());
+    sceKernelDebugOutText(0, ("Avatar Studio: " + line + "\n").c_str());
+    add(line.c_str(), sizeof g_text - kForCrash);
+    if (g_saving) {
+        findFiles();
+        save();
+    }
+    if (!g_starting) return;
+    if (g_tv) g_tv->showText(g_text);
 #ifndef AV_TEST_FOLDER
-    sceKernelUsleep(400000);  // long enough to film: a crash clears the screen
+    sceKernelUsleep(2500000);  // so that each notification can be read
 #endif
 }
-
-void popUp(const std::string& message) { notify("Avatar Studio", message.c_str()); }
 
 size_t describeCrash(char* out, size_t room, int signal, const void* info, const void* context, uintptr_t begin, uintptr_t end) {
     const uint64_t at = read64(context, kInstruction);
@@ -143,9 +158,10 @@ static void onCrash(int signal, void* info, void* context) {
         save();
         sceKernelDebugOutText(0, "Avatar Studio: ");
         sceKernelDebugOutText(0, line);
-        notify("Avatar Studio crashed", line);
+        notify(line);
         g_crashed = true;
         describeCallers(line, sizeof line, context, begin, end);  // last: a damaged stack crashes this too
+        notify(line);
         add(line, sizeof g_text);
         add("\nPlease take a photo of this. Then press the PS button and close the app.", sizeof g_text);
         save();
