@@ -38,6 +38,7 @@ if [ "${1:-}" != "--no-toolchain" ] && [ ! -d toolchain ]; then
   tmp="$(mktemp -d)"
   curl -fsSL -o "$tmp/tc.tgz" \
     https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+  echo "3c7cd5bb593ca74fa1c13fd59f3938dc0fc07985167f7275063019e63abe4526  $tmp/tc.tgz" | sha256sum -c --quiet
   tar xzf "$tmp/tc.tgz" -C "$tmp"
   mv "$tmp/OpenOrbis/PS4Toolchain" toolchain
   rm -rf "$tmp"

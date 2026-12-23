@@ -6,6 +6,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <iterator>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -178,38 +179,71 @@ StoreError Store::replaceFiles(const std::string& folder, const std::vector<File
     return ok ? StoreError::None : StoreError::WriteFailed;
 }
 
-bool Store::backupIsCurrent(const Profile& p) const {
-    std::string dir = backupFolder(p);
-    if (!exists(dir + "/" + kDoneMark)) return false;
-    // Still showing what we wrote last time? Then the backup holds the original.
-    std::vector<uint8_t> marks, now;
-    if (!readFile(dir + "/" + kOursMark, marks, 64)) return false;
-    if (!readFile(p.folder + "/avatar440.dds", now, kMaxAvatarFile)) return false;
-    uint64_t want = fingerprint(now), h = 0;
-    for (size_t i = 0; i + 8 <= marks.size(); i += 8) {
-        memcpy(&h, marks.data() + i, 8);
-        if (h == want) return true;
+// What is in the profile now, told apart by who wrote it.
+struct Store::Look {
+    struct Item { std::vector<uint8_t> data; bool there = false, ours = false; };
+    Item item[std::size(kNames)];
+    bool kept = false;                    // there is a finished backup
+    bool ours = false, others = false;    // some files are ours; some are not
+    std::vector<uint8_t> marks;           // fingerprints of what we wrote, 8 bytes each
+};
+
+bool Store::look(const Profile& p, Look& l) const {
+    const std::string dir = backupFolder(p);
+    l.kept = exists(dir + "/" + kDoneMark);
+    if (l.kept && exists(dir + "/" + kOursMark) && !readFile(dir + "/" + kOursMark, l.marks, 4096)) return false;
+    auto marked = [&](const std::vector<uint8_t>& data) {
+        const uint64_t want = fingerprint(data);
+        for (size_t i = 0; i + 8 <= l.marks.size(); i += 8)
+            if (!memcmp(l.marks.data() + i, &want, 8)) return true;
+        return false;
+    };
+    // Versions up to 1.05 noted only avatar440.dds, so there it speaks for all.
+    const bool old = !l.marks.empty() && l.marks.size() <= 16;
+    bool oldOurs = old;
+    for (size_t i = 0; i < std::size(kNames); i++) {
+        const std::string from = p.folder + "/" + kNames[i];
+        Look::Item& it = l.item[i];
+        it.there = exists(from);
+        if (!it.there) continue;
+        if (!readFile(from, it.data, kMaxAvatarFile)) return false;
+        it.ours = marked(it.data);
+        if (old && !strcmp(kNames[i], "avatar440.dds")) oldOurs = it.ours;
     }
-    return false;
+    for (Look::Item& it : l.item) {
+        if (!it.there) continue;
+        if (old) it.ours = oldOurs;
+        (it.ours ? l.ours : l.others) = true;
+    }
+    return true;
 }
 
-bool Store::takeBackup(const Profile& p) {
+// Whether the backup holds the original of everything in the profile. An
+// emptied profile is no reason to throw a backup away.
+bool Store::backupIsCurrent(const Look& l) const { return l.kept && !l.marks.empty() && !l.others; }
+
+// A change that was cut short leaves some files ours and some not. Those that
+// aren't are saved; for the rest, the copies in the last backup stay.
+bool Store::takeBackup(const Profile& p, const Look& l) {
     std::string dir = backupFolder(p), fresh = dir + ".new", old = dir + ".old";
     removeFolder(fresh);
     if (!makeFolders(fresh)) return false;
-    for (const char* n : kNames) {
-        std::string from = p.folder + "/" + n;
-        if (!exists(from)) continue;
+    auto fail = [&] { removeFolder(fresh); return false; };
+    for (size_t i = 0; i < std::size(kNames); i++) {
+        const Look::Item& it = l.item[i];
+        const std::string to = fresh + "/" + kNames[i], before = dir + "/" + kNames[i];
         std::vector<uint8_t> f;
-        if (!readFile(from, f, kMaxAvatarFile) || !writeWhole(fresh + "/" + n, f)) {
-            removeFolder(fresh);
-            return false;
+        if (it.there && !it.ours) {
+            if (!writeWhole(to, it.data)) return fail();
+        } else if (l.ours && exists(before)) {
+            if (!readFile(before, f, kMaxAvatarFile) || !writeWhole(to, f)) return fail();
         }
     }
-    if (!writeWhole(fresh + "/" + kDoneMark, {})) { removeFolder(fresh); return false; }
+    if (l.ours && !writeWhole(fresh + "/" + kOursMark, l.marks)) return fail();
+    if (!writeWhole(fresh + "/" + kDoneMark, {})) return fail();
     removeFolder(old);
     bool had = exists(dir);
-    if (had && rename(dir.c_str(), old.c_str()) != 0) { removeFolder(fresh); return false; }
+    if (had && rename(dir.c_str(), old.c_str()) != 0) return fail();
     if (rename(fresh.c_str(), dir.c_str()) != 0) {
         if (had) rename(old.c_str(), dir.c_str());
         return false;
@@ -237,7 +271,6 @@ void Store::nudge(const Profile& p) {
 
 StoreError Store::apply(const Profile& p, const Mips& picture, const Edit& edit) {
     std::vector<File> files;
-    uint64_t mark = 0;
     for (int s : kSizes) {
         Image im = renderAvatar(picture, edit, s);
         std::vector<uint8_t> dds = encodeDds(im);
@@ -246,25 +279,29 @@ StoreError Store::apply(const Profile& p, const Mips& picture, const Edit& edit)
             if (png.empty()) return StoreError::CannotEncode;
             files.push_back({"avatar440.png", png});
             files.push_back({"picture.png", png});
-            mark = fingerprint(dds);
         }
         std::string n = std::to_string(s) + ".dds";
         files.push_back({"avatar" + n, dds});
         files.push_back({"picture" + n, dds});
     }
     if (!makeFolders(p.folder)) return StoreError::WriteFailed;
-    if (!backupIsCurrent(p) && !takeBackup(p)) return StoreError::BackupFailed;
+    // If the last backup was cut short while taking the old one's place, the
+    // old one is still there under its other name.
+    const std::string kept = backupFolder(p);
+    if (!exists(kept) && exists(kept + ".old/" + kDoneMark)) rename((kept + ".old").c_str(), kept.c_str());
+    Look l;
+    if (!look(p, l) || (!backupIsCurrent(l) && !takeBackup(p, l))) return StoreError::BackupFailed;
 
-    // Note what we are about to write, next to what is there now, before
-    // touching the profile. Whether or not the swap below succeeds, the next
-    // change then knows our own avatars apart from an original.
-    std::vector<uint8_t> now, m(8);
-    memcpy(m.data(), &mark, 8);
-    if (exists(backupFolder(p) + "/" + kOursMark) && readFile(p.folder + "/avatar440.dds", now, kMaxAvatarFile)) {
-        uint64_t before = fingerprint(now);
-        m.resize(16);
-        memcpy(m.data() + 8, &before, 8);
-    }
+    // Note what we are about to write, next to what of ours is there now,
+    // before touching the profile. However far the swap below gets, the next
+    // change then knows our own files apart from an original.
+    std::vector<uint8_t> m;
+    auto note = [&](const std::vector<uint8_t>& data) {
+        const uint64_t h = fingerprint(data);
+        m.insert(m.end(), reinterpret_cast<const uint8_t*>(&h), reinterpret_cast<const uint8_t*>(&h) + 8);
+    };
+    for (const File& f : files) note(f.second);
+    for (const Look::Item& it : l.item) if (it.ours) note(it.data);
     StoreError e = replaceFiles(backupFolder(p), {{kOursMark, m}});
     if (e != StoreError::None) return e;
     e = replaceFiles(p.folder, files);

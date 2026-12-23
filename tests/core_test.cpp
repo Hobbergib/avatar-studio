@@ -78,6 +78,14 @@ static void decoding() {
     fails("cut.png", DecodeError::Damaged);
     fails("cut.webp", DecodeError::Damaged);
     fails("text.jpg", DecodeError::NotAnImage);
+    {  // A small file can claim a huge canvas.
+        std::ifstream in(S + "/anim.webp", std::ios::binary);
+        std::string w((std::istreambuf_iterator<char>(in)), {});
+        CHECK(w.compare(12, 4, "VP8X") == 0);
+        for (size_t at : {24, 27}) { w[at] = char(8999 & 255); w[at + 1] = char(8999 >> 8); w[at + 2] = 0; }
+        Image im;
+        CHECK(decodeMemory(reinterpret_cast<const uint8_t*>(w.data()), w.size(), 300, im) == DecodeError::TooLarge);
+    }
     fails("empty.jpg", DecodeError::NotAnImage);
     fails("gone.jpg", DecodeError::CannotRead);
     Image im;
@@ -288,6 +296,48 @@ static void storing() {
     CHECK(st.apply(ps[0], m, Edit()) == StoreError::None);
     CHECK(st.restore(ps[0]) == StoreError::None && get(dir + "/avatar440.dds") == "FROM PSN");
 
+    // Power lost half way through the first change: some files are ours, the
+    // rest still the original's. The next change must not take ours for it.
+    const char* const both[] = {"avatar64.dds", "avatar440.dds"};
+    for (const char* n : both) put(dir + "/" + n, std::string("FIRST ") + n);
+    CHECK(st.apply(ps[0], m, e) == StoreError::None);
+    put(dir + "/avatar440.dds", "FIRST avatar440.dds");
+    CHECK(st.apply(ps[0], m, Edit()) == StoreError::None);
+    CHECK(st.apply(ps[0], m, e) == StoreError::None && st.restore(ps[0]) == StoreError::None);
+    for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
+    // The same, with a failure at every point of the change after it.
+    for (int k = 0; k < 16; k++) {
+        CHECK(st.apply(ps[0], m, e) == StoreError::None);
+        put(dir + "/avatar440.dds", "FIRST avatar440.dds");
+        st.failWriteAfter = k;
+        st.apply(ps[0], m, Edit());
+        st.failWriteAfter = -1;
+        CHECK(st.apply(ps[0], m, e) == StoreError::None && st.restore(ps[0]) == StoreError::None);
+        for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
+    }
+    // Files that went missing don't make the original worthless.
+    for (int all = 0; all < 2; all++) {
+        CHECK(st.apply(ps[0], m, e) == StoreError::None);
+        for (const char* n : {"avatar440.dds", "avatar64.dds", "avatar128.dds", "avatar260.dds", "avatar440.png", "picture64.dds", "picture128.dds", "picture260.dds", "picture440.dds", "picture.png"}) {
+            unlink((dir + "/" + n).c_str());
+            if (!all) break;
+        }
+        CHECK(st.apply(ps[0], m, Edit()) == StoreError::None && st.restore(ps[0]) == StoreError::None);
+        for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
+    }
+    // Power lost while a new backup was taking the old one's place.
+    CHECK(st.apply(ps[0], m, e) == StoreError::None);
+    CHECK(rename((r + "/backup/0x10000000").c_str(), (r + "/backup/0x10000000.old").c_str()) == 0);
+    CHECK(st.apply(ps[0], m, Edit()) == StoreError::None && st.restore(ps[0]) == StoreError::None);
+    for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
+    // Versions up to 1.05 noted only avatar440.dds, in 8 or 16 bytes.
+    CHECK(st.apply(ps[0], m, e) == StoreError::None);
+    uint64_t h = 1469598103934665603ull;
+    for (char c : get(dir + "/avatar440.dds")) h = (h ^ uint8_t(c)) * 1099511628211ull;
+    put(r + "/backup/0x10000000/applied", std::string(reinterpret_cast<char*>(&h), 8));
+    CHECK(st.apply(ps[0], m, Edit()) == StoreError::None && st.restore(ps[0]) == StoreError::None);
+    for (const char* n : both) CHECK(get(dir + "/" + n) == std::string("FIRST ") + n);
+
     // A profile that never had an avatar folder.
     CHECK(!st.currentAvatar(ps[1], cur));
     CHECK(st.apply(ps[1], m, e) == StoreError::None && has(ps[1].folder + "/avatar440.dds"));
@@ -308,6 +358,8 @@ static void listing() {
     CHECK(pics.entries.size() == 3 && pics.entries[0].name == "cat.webp" && pics.entries[1].name == "img2.JPG" && pics.entries[2].name == "img10.jpg");
     CHECK(!pics.entries[0].arriving);
     CHECK(!l.list(Source::Usb, r + "/mnt/usb5").readable);  // unplugged
+    CHECK(!l.list(Source::Usb, r + "/mnt/usb0").readable);  // unplugged, but the console keeps the empty folder
+    CHECK(l.list(Source::Usb, r + "/mnt/usb1").readable);
     CHECK(l.list(Source::Internal, "").entries.size() == 1);
 
     // An upload in progress.

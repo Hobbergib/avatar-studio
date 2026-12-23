@@ -11,10 +11,8 @@
 #include <orbis/libkernel.h>
 
 #include "../ui/app.h"
-#include "../ui/layout.h"
 #include "menu_report.h"
 #include "sandbox.h"
-#include "start_log.h"
 #include "video.h"
 
 using namespace av;
@@ -50,62 +48,45 @@ static Pad readPad(int handle) {
     return p;
 }
 
-// What the console answered, for the start-up log.
-static std::string code(int32_t c) {
-    char s[16];
-    snprintf(s, sizeof s, c < 0 ? "0x%08x" : "%d", c);
-    return s;
+// A message at the top of the screen, for when the app can't draw.
+static void notify(const std::string& message) {
+    static OrbisNotificationRequest r;  // 3 KB
+    r.type = NotificationRequest;
+    r.targetId = -1;
+    snprintf(r.message, sizeof r.message, "%s", message.c_str());
+    sceKernelSendNotificationRequest(0, &r, sizeof r, 0);
 }
 
 int main() {
-    // Each step says how the last one went and what comes next, so the last
-    // one seen is what the app was doing when it stopped.
-    reached(std::string("Avatar Studio version ") + kVersion + " started. Next: crash watch");
-    watchForCrashes();
-    reached("crash watch on. Next: folders");
-
     Services s;
 #ifdef AV_TEST_FOLDER  // tests/ps4_test.cpp
     const std::string root = AV_TEST_FOLDER;
     s.places = {root + "/avatars", root + "/usb", root, root + "/data", root + "/shots"};
     s.store = {root + "/profile", root + "/home", root + "/avatars/backup"};
 #endif
-    const int saved = saveStartLogIn(s.places);
-    reached("log saved in " + std::to_string(saved) + " places. Next: system parts");
-
-    std::string loaded;
+    // The PS4 loads these by itself for games only; see Video::open.
     for (OrbisSysModuleInternal m : {ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE, ORBIS_SYSMODULE_INTERNAL_USER_SERVICE, ORBIS_SYSMODULE_INTERNAL_PAD,
-                       ORBIS_SYSMODULE_INTERNAL_NET, ORBIS_SYSMODULE_INTERNAL_NETCTL})
-        loaded += " " + code(int32_t(sceSysmoduleLoadModuleInternal(m)));
-    reached("system parts:" + loaded + ". Next: display library");
+                                     ORBIS_SYSMODULE_INTERNAL_NET, ORBIS_SYSMODULE_INTERNAL_NETCTL})
+        sceSysmoduleLoadModuleInternal(m);
 
     auto* video = new Video;
     std::string problem;
-    if (!video->open(&problem, reached)) {
-        reached("could not open the display: " + problem);
+    if (!video->open(&problem)) {
+        notify("Avatar Studio can't use the display: " + problem);
         for (;;) sceKernelUsleep(1000000);  // leaving main may look like a crash
     }
-    reached("display set up. Next: first text on the TV");
-    showStartLogOn(video);
-    sceSystemServiceHideSplashScreen();
-    reached("text on the TV. Next: network");
 
-    const int32_t net = sceNetInit(), control = sceNetCtlInit();
-    reached("network: " + code(net) + " " + code(control) + ". Next: user");
+    sceNetInit();
+    sceNetCtlInit();
     sceUserServiceInitialize(nullptr);
     int32_t user = 0;
-    int32_t found = sceUserServiceGetInitialUser(&user);
-    if (found != 0) found = sceUserServiceGetForegroundUser(&user);
-    reached("user: " + code(found) + ". Next: controller");
-    const int32_t padReady = scePadInit();
+    if (sceUserServiceGetInitialUser(&user) != 0) sceUserServiceGetForegroundUser(&user);
+    scePadInit();
     const int pad = scePadOpen(user, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
-    reached("controller: " + code(padReady) + " " + code(pad) + ". Next: access to the console folders");
 
 #ifndef AV_TEST_FOLDER
-    s.access = leaveSandbox([](const std::string& m) { reached(m); });  // before any thread that needs the folders
+    s.access = leaveSandbox();  // before any thread that needs the folders
 #endif
-    reached(std::string(s.access ? "console folders open" : "no access to the console folders") + ". Next: fonts and profiles");
-
     // Everything below lives as long as the app; the PS4 closes it for us.
     auto* pool = new Pool(4);
     auto* renderer = new Renderer(*pool);
@@ -120,7 +101,6 @@ int main() {
     fonts->setFallbacks({font + "SST-Roman.otf", font + "SSTJpPro-Regular.otf", font + "DFHEI5-SONY.ttf", font + "e046323ms.ttf"});
 
     auto* app = new App(s, *fonts, *pool);
-    reached("profiles read. Next: first screen");
     double last = millis();
     for (bool first = true;; first = false) {
         const double now = millis();
@@ -129,8 +109,6 @@ int main() {
         app->draw(*frame);
         video->show(renderer->canvas(), renderer->paint(*frame), *pool);
         fonts->endFrame();
-        if (!first) continue;
-        startLogDone();
-        reached("first screen shown, start-up finished");
+        if (first) sceSystemServiceHideSplashScreen();
     }
 }

@@ -251,6 +251,7 @@ DecodeError decodeWebp(const uint8_t* data, size_t size, int maxSide, Image& out
         canvasW = w;
         canvasH = h;
     }
+    if (int64_t(canvasW) * canvasH > kMaxPixels) { cleanup(); return DecodeError::TooLarge; }  // frames fit inside it
     Image img(w, h);
     c.output.colorspace = MODE_BGRA;  // 0xAARRGGBB in memory order
     c.output.is_external_memory = 1;

@@ -167,6 +167,7 @@ void App::gotListing(int visit, const Listing& l) {
             return;
         }
     }
+    if (l.drives > 1) soleDrive_.clear();  // now there is a choice to go back to
     if (listed_ && l.entries == list_.entries) return;
     std::string keep;
     if (listed_ && selected_ < int(list_.entries.size())) keep = list_.entries[size_t(selected_)].name;

@@ -40,8 +40,6 @@ bool naturalLess(const std::string& a, const std::string& b) {
     return a < b;
 }
 
-}  // namespace
-
 // The console keeps empty /mnt/usbN folders around; a drive has its own device.
 bool usbPresent(const std::string& p, const std::string& parent) {
     FileInfo a, b;
@@ -55,6 +53,8 @@ bool usbPresent(const std::string& p, const std::string& parent) {
     closedir(d);
     return any;
 }
+
+}  // namespace
 
 bool looksLikePicture(const std::string& name) {
     if (name.empty() || name[0] == '.') return false;  // includes macOS "._" companions
@@ -109,12 +109,24 @@ Listing Lister::listFolder(const std::string& path, bool newestFirst) {
 }
 
 Listing Lister::list(Source s, const std::string& path) {
+    std::vector<int> drives;
+    if (s == Source::Usb)
+        for (int i = 0; i < 8; i++)
+            if (usbPresent(places_.usbPrefix + std::to_string(i), places_.usbParent)) drives.push_back(i);
     if (!path.empty()) {
         Listing l = listFolder(path, path == places_.inbox);
         if (path == places_.inbox) {  // our own backups live here; they aren't pictures to pick
             l.entries.erase(std::remove_if(l.entries.begin(), l.entries.end(),
                                            [](const Entry& e) { return e.folder && e.name == "backup"; }),
                             l.entries.end());
+        }
+        l.drives = int(drives.size());
+        if (s == Source::Usb && std::none_of(drives.begin(), drives.end(), [&](int i) {
+                const std::string drive = places_.usbPrefix + std::to_string(i);
+                return path.compare(0, drive.size(), drive) == 0;
+            })) {  // pulled out, though its empty folder may still be there
+            l.entries.clear();
+            l.readable = false;
         }
         return l;
     }
@@ -130,10 +142,8 @@ Listing Lister::list(Source s, const std::string& path) {
         case Source::Inbox: return list(s, places_.inbox);
         case Source::Usb:
             l.readable = true;
-            for (int i = 0; i < 8; i++) {
-                std::string p = places_.usbPrefix + std::to_string(i);
-                if (usbPresent(p, places_.usbParent)) add("USB drive " + std::to_string(i + 1), p);
-            }
+            l.drives = int(drives.size());
+            for (int i : drives) add("USB drive " + std::to_string(i + 1), places_.usbPrefix + std::to_string(i));
             break;
         case Source::Internal:
             l.readable = true;

@@ -37,43 +37,21 @@ struct Before {  // what the app was, filled in by GoldHEN
 
 }  // namespace
 
-bool leaveSandbox(const std::function<void(const std::string&)>& log) {
-    auto say = [&](const std::string& m) { if (log) log(m); };
-    if (outside()) { say("already outside the sandbox"); return true; }
-    say("inside the sandbox. Next: set SIGSYS aside");
-
+bool leaveSandbox() {
+    if (outside()) return true;
     BsdSigaction ignore = {kIgnore, 0, {}}, old = {};
     const bool changed = bsdSigaction(kSigsys, &ignore, &old) == 0;
-    say(std::string(changed ? "SIGSYS set aside" : "could not set SIGSYS aside") + ". Next: ask GoldHEN for its version");
-
-    const int64_t version = goldhen(kVersion, nullptr);
-    say("GoldHEN version: " + std::to_string(version) + (version > 0 ? ". Next: ask GoldHEN for access" : ". Next: look around"));
-    if (version > 0) {
+    if (goldhen(kVersion, nullptr) > 0) {
         static Before before;
-        const int64_t r = goldhen(kJailbreak, &before);
-        say("GoldHEN answered " + std::to_string(r) + ". Next: look around");
+        goldhen(kJailbreak, &before);
     }
-    say(outside() ? "GoldHEN gave access" : "no access yet. Next: find the kernel thread");
-
-    if (!outside()) {
-        const uintptr_t td = jbc_krw_get_td();
-        say((td >> 47) == 0x1FFFF ? "kernel thread found. Next: read credentials" : "kernel thread not found");
-        if ((td >> 47) == 0x1FFFF) {
-            jbc_cred c;
-            memset(&c, 0, sizeof c);
-            const int got = jbc_get_cred(&c);
-            say("read credentials: " + std::to_string(got) + ". Next: set credentials");
-            if (got == 0 && jbc_jailbreak_cred(&c) == 0) {
-                const int set = jbc_set_cred(&c);
-                say("set credentials: " + std::to_string(set));
-            }
-        }
+    if (!outside() && (jbc_krw_get_td() >> 47) == 0x1FFFF) {  // a kernel address: other loaders allow this
+        jbc_cred c;
+        memset(&c, 0, sizeof c);
+        if (jbc_get_cred(&c) == 0 && jbc_jailbreak_cred(&c) == 0) jbc_set_cred(&c);
     }
-
     if (changed) bsdSigaction(kSigsys, &old, nullptr);
-    const bool ok = outside();
-    say(ok ? "access granted" : "no access");
-    return ok;
+    return outside();
 }
 
 }  // namespace av

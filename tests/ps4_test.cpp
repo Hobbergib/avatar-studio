@@ -7,10 +7,10 @@
 #include <fcntl.h>
 #include <fstream>
 #include <map>
-#include <sstream>
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <orbis/Sysmodule.h>
@@ -24,7 +24,6 @@
 #include "../src/core/file_info.h"
 #include "../src/core/store.h"
 #include "../src/ps4/menu_report.h"
-#include "../src/ps4/start_log.h"
 #include "../src/ps4/video.h"
 #include "../src/ui/layout.h"
 #include "check.h"
@@ -89,8 +88,11 @@ int32_t sceKernelWaitEqueue(OrbisKernelEqueue q, OrbisKernelEvent*, int32_t, int
     *n = 1;
     return 0;
 }
-int32_t sceKernelDebugOutText(int32_t, const char*, ...) { return 0; }
-int32_t sceKernelUsleep(OrbisKernelUseconds n) { return usleep(n); }
+// The app only waits like this when it can't go on: it has to have said why.
+int32_t sceKernelUsleep(OrbisKernelUseconds) {
+    CHECK(g_popUps == "Avatar Studio can't use the display: sceVideoOutOpen 0x80290009\n");
+    _exit(g_failed ? 1 : 0);
+}
 int32_t sceKernelSendNotificationRequest(int32_t device, OrbisNotificationRequest* r, size_t n, int32_t) {
     CHECK(device == 0 && n == 0xC30 && r->type == NotificationRequest);
     g_popUps += std::string(r->message) + "\n";
@@ -161,24 +163,8 @@ static void shot(int b, const char* name) {
     std::ofstream(g_shots + "/" + name, std::ios::binary).write(reinterpret_cast<char*>(png.data()), long(png.size()));
 }
 
-static std::string textOf(const std::string& path) {
-    std::vector<uint8_t> t;
-    return readFile(path, t, 1 << 16) ? std::string(t.begin(), t.end()) : "";
-}
-// Light pixels in one line of plain text, counted from the top.
-static int inked(const Pixel* p, int line) {
-    int n = 0;
-    for (int y = 60 + line * 36; y < 60 + line * 36 + 30; y++) for (int x = 0; x < kScreenW; x++) n += p[size_t(y) * kScreenW + size_t(x)] == kPaper;
-    return n;
-}
-
 static void onFlip(int b) {
     usleep(700);
-    if (g_submitted == 3) {  // start-up steps are on the TV, one more line each time
-        shot(b, "ps4-0-steps.png");
-        CHECK(!g_splash && inked(g_buffers[b], 0) > 300 && inked(g_buffers[b], 3) > 300 && inked(g_buffers[b], 20) == 0);
-        CHECK(textOf(kRoot + "/usb0/avatar-studio-log.txt").find("display open") != std::string::npos);
-    }
     if (g_submitted == 550) shot(b, "ps4-1-browse.png");
     if (g_submitted == 1450) shot(b, "ps4-2-edit.png");
     if (g_submitted == 2050) shot(b, "ps4-3-preview.png");
@@ -190,17 +176,9 @@ static void onFlip(int b) {
         Image im;
         CHECK(readFile(kRoot + "/profile/0x10000001/avatar" + std::to_string(size) + ".dds", dds, 1 << 20) && decodeDds(dds, im) && im.w == size);
     }
-    // The log is on the USB drive and in the inbox, but not in an empty USB folder.
-    const std::string log = textOf(kRoot + "/usb0/avatar-studio-log.txt");
-    CHECK(log.find("version 1.") != std::string::npos && log.find("first screen shown") != std::string::npos);
-    CHECK(textOf(kRoot + "/avatars/start-log.txt") == log);
-    CHECK(access((kRoot + "/usb1/avatar-studio-log.txt").c_str(), F_OK) != 0);
-    // Every step is also a numbered notification, which gets through when the files and the TV don't.
-    CHECK(g_popUps == log && g_popUps.rfind("1. Avatar Studio version 1.", 0) == 0);
-    int steps = 0;
-    std::istringstream each(g_popUps);
-    for (std::string line; std::getline(each, line);) CHECK(line.rfind(std::to_string(++steps) + ". ", 0) == 0 && line.size() < 120);
-    CHECK(steps >= 9 && g_popUps.find("log saved in 2 places") != std::string::npos);
+    // Nothing but the app itself: no messages, and no files left behind.
+    CHECK(g_popUps.empty());
+    CHECK(access((kRoot + "/usb0/avatar-studio-log.txt").c_str(), F_OK) != 0 && access((kRoot + "/avatars/start-log.txt").c_str(), F_OK) != 0);
     printf("ps4: %d checks, %d failed\n", g_checks, g_failed);
     fflush(stdout);
     _exit(g_failed ? 1 : 0);  // the app never ends by itself
@@ -262,17 +240,6 @@ int main(int argc, char** argv) {
             v.show(canvas.data(), changed, pool);
             CHECK(!memcmp(g_buffers[g_lastBuffer], canvas.data(), canvas.size() * 4));
         }
-        // A crash report replaces both buffers at once and stays.
-        const int64_t flips = g_submitted;
-        v.drawOver("It crashed\n\nthird line");
-        for (Pixel* b : g_buffers) CHECK(inked(b, 0) > 100 && inked(b, 1) == 0 && inked(b, 2) > 100);
-        v.show(canvas.data(), {0, 1, 2}, pool);
-        CHECK(g_submitted == flips && inked(g_buffers[0], 0) > 100 && inked(g_buffers[1], 0) > 100);
-        // The newest lines are the ones that matter when they don't all fit.
-        std::string many;
-        for (int i = 0; i < 60; i++) many += i < 59 ? "\n" : "last";
-        v.drawOver(many.c_str());
-        CHECK(inked(g_buffers[0], 25) > 100);
     }
     {  // Which display call failed, and with what.
         Video v;
@@ -283,31 +250,6 @@ int main(int argc, char** argv) {
         g_loadError = 0x80020002;
         CHECK(!v.open(&problem) && problem == "loading libSceVideoOut 0x80020002");
         g_loadError = 0;
-        v.drawOver("nothing to draw on");  // must not touch missing buffers
-    }
-    {  // What the console hands a crashed program, in its own layout.
-        uint8_t info[80] = {}, context[0x500] = {}, code[64] = {};
-        uint64_t stack[600] = {};
-        const auto at = [](const void* p) { return uint64_t(reinterpret_cast<uintptr_t>(p)); };
-        const auto put = [](uint8_t* to, size_t where, uint64_t v) { memcpy(to + where, &v, 8); };
-        code[10] = 0xE8;                  // a call: the next instruction is at 15
-        code[30] = 0xFF, code[31] = 0xD0;  // a call through a register: next at 32
-        stack[3] = at(code + 15);
-        stack[4] = at(code + 20);  // points into the program, but no call leads there
-        stack[9] = at(code + 32);
-        put(info, 24, 0x10);
-        put(context, 0x40 + 160, at(code + 40));
-        put(context, 0x40 + 184, at(stack));
-        char out[400];
-        CHECK(describeCrash(out, sizeof out, 11, info, context, at(code), at(code + 64)) > 0);
-        CHECK(std::string(out) == "CRASHED: signal 11 at address 0x10, program +0x28");
-        CHECK(describeCallers(out, sizeof out, context, at(code), at(code + 64)) > 0);
-        CHECK(std::string(out) == "called from +0xf +0x20");
-        put(context, 0x40 + 160, 0x9000);  // in one of the console's own modules
-        describeCrash(out, sizeof out, 6, info, context, at(code), at(code + 64));
-        CHECK(std::string(out) == "CRASHED: signal 6 at address 0x10, outside the program at 0x9000");
-        char small[12];
-        CHECK(describeCrash(small, sizeof small, 11, info, context, at(code), at(code + 64)) == 11 && strlen(small) == 11);
     }
     {  // File info in the console's layout.
         makeFolders(kRoot);
@@ -338,6 +280,15 @@ int main(int argc, char** argv) {
     std::ofstream(kRoot + "/usb0/holiday.txt") << "a drive with something on it";
     g_submitted = g_shown = 0;
     g_lastBuffer = -1;
+    if (const pid_t child = fork()) {  // without a display it says so and stays open
+        int status = 0;
+        waitpid(child, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    } else {
+        g_videoError = int(0x80290009);
+        g_failed = 0;
+        return ps4_main();
+    }
     g_running = true;
     return ps4_main();
 }

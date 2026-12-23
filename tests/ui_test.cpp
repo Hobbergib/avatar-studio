@@ -207,10 +207,29 @@ int main(int argc, char** argv) {
     r.shot("15-more-report");
     r.press(kCircle);
 
+    // A second drive goes in while the first is open: Back leads to the choice.
+    r.press(kR1);
+    r.press(kL1);
+    while (r.app->entries().size() < 9) r.press(kCircle);  // to the top of the drive
+    r.press(kCircle);
+    CHECK(r.app->entries().size() >= 9);  // with a single drive there is nothing above it
+    copyFile(samples + "/photo.jpg", root + "/mnt/usb1/second.jpg");
+    r.settle(150);
+    r.press(kCircle);
+    CHECK(r.app->entries().size() == 2 && r.app->entries()[1].name == "USB drive 2");
+    r.press(kCross);
+    CHECK(r.app->entries().size() >= 9);
+    CHECK(system(("rm '" + root + "/mnt/usb1/second.jpg'").c_str()) == 0);
+
     // The drive is pulled out.
     CHECK(system(("rm -rf '" + root + "/mnt/usb0' && mkdir '" + root + "/mnt/usb0'").c_str()) == 0);
     r.settle(150);
     CHECK(r.app->entries().empty() && r.app->screen() == Screen::Browse);
+    CHECK(r.app->toast().find("removed") != std::string::npos);
+    // It goes into the other port.
+    copyFile(samples + "/photo.jpg", root + "/mnt/usb1/again.jpg");
+    r.settle(150);
+    CHECK(r.app->entries().size() == 1 && r.app->entries()[0].name == "again.jpg");
 
     // An upload arrives in the inbox piece by piece.
     r.press(kL1);

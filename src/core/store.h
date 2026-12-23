@@ -29,7 +29,7 @@ public:
     std::vector<Profile> profiles() const;
     bool currentAvatar(const Profile& p, Image& out) const;
 
-    // Backs up the current avatar when it isn't one of ours, then replaces it.
+    // Backs up whatever is there that isn't ours, then replaces it.
     // On failure the old files are left as they were.
     StoreError apply(const Profile& p, const Mips& picture, const Edit& edit);
     StoreError restore(const Profile& p);
@@ -39,8 +39,10 @@ public:
 
 private:
     using File = std::pair<std::string, std::vector<uint8_t>>;
-    bool backupIsCurrent(const Profile& p) const;
-    bool takeBackup(const Profile& p);
+    struct Look;
+    bool look(const Profile& p, Look& out) const;
+    bool backupIsCurrent(const Look& l) const;
+    bool takeBackup(const Profile& p, const Look& l);
     StoreError replaceFiles(const std::string& folder, const std::vector<File>& files);
     bool writeWhole(const std::string& path, const std::vector<uint8_t>& data);
     void nudge(const Profile& p);

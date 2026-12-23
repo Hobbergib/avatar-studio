@@ -2,7 +2,7 @@
 
 Change your PS4 profile picture on the console, using any image. For firmware 14.02 with GoldHEN.
 
-**Status:** not yet seen working on a real PS4. Versions 1.00, 1.01, 1.03 and 1.04 crashed on opening there. The numbered notifications in 1.04 showed that it stopped at the first use of the display. The app never loaded the display library, which the console only does by itself for games. 1.05 loads it; that still has to be confirmed on a console. See [What has been tested](#what-has-been-tested).
+**Status:** opens on a real PS4 (14.02 with GoldHEN) since version 1.05. Setting a picture there still has to be confirmed. See [What has been tested](#what-has-been-tested).
 
 ## Install
 
@@ -10,13 +10,6 @@ Change your PS4 profile picture on the console, using any image. For firmware 14
 2. Load GoldHEN.
 3. Open Settings, Debug Settings, Game, Package Installer, and choose the file.
 4. Open Avatar Studio from the home screen.
-
-If it stops while opening, wait until no more notifications appear at the top of the screen. Each one is a numbered step, and the last number says where it stopped.
-
-- The same steps show on the TV and are written to `avatar-studio-log.txt` on a USB drive and to `/data/avatars/start-log.txt`, if the console allows that at that point.
-- After a crash the app can notice, the TV keeps showing a report. Take a photo, then press the PS button and close the app.
-
-Each step is held for a moment, so opening takes about a minute in this version.
 
 ## Use
 
@@ -75,12 +68,14 @@ The package is written to `build/avatar-studio.pkg`. The tests save a screenshot
 
 On a computer: every image format, damaged files, the avatar files (read back by a second program), interrupted and failed writes, every screen, and the PS4 program's start-up, input, display and saving code against stand-ins for the system calls. The package passes the toolchain's signature and hash checks.
 
-In the shadPS4 emulator: the finished program opening, reading a profile and pictures, using the system font files (other fonts in their place), the start-up log on a USB drive, and the report after a crash made on purpose. Setting an avatar and restoring the original were last tried there in 1.01.
+In the shadPS4 emulator: the finished program opening, reading a profile and pictures, using the system font files (other fonts in their place), setting an avatar and restoring the original.
+
+On a real PS4, 14.02 with GoldHEN: version 1.05 opening, with access to the console folders.
 
 The emulator is more forgiving than a console in some ways and different in others. It can't start the helper files in this package (`sce_module`), which are the ones Apollo Save Tool ships, and it stops on Apollo itself in the same place. It was given the toolchain's own versions of those files instead. `tools/check_programs.py` checks what the emulator can't, and the build fails if it finds a problem.
 
-Not tested: anything that needs the console itself. That includes GoldHEN's sandbox access on 14.02, how soon the menu shows the new picture, real speed, and the menu report.
+Not confirmed on a console yet: setting and restoring a picture, how soon the menu shows the new one, real speed, and the menu report.
 
 ## Thanks
 
-Avatar file format from PS4 Profile Studio. Sandbox access from the GoldHEN Plugins SDK and libjbc (sleirsgoevy, bucanero). Packaging follows Apollo Save Tool. Built with the OpenOrbis toolchain, stb, libjpeg-turbo and libwebp. Fonts: Bricolage Grotesque and Atkinson Hyperlegible Next, under the SIL Open Font License (see `assets`).
+Avatar file format from PS4 Profile Studio. Sandbox access from the GoldHEN Plugins SDK and libjbc (sleirsgoevy, bucanero). Packaging follows Apollo Save Tool. Built with the OpenOrbis toolchain, stb, libjpeg-turbo and libwebp. Font: Inter, under the SIL Open Font License (see `assets`).

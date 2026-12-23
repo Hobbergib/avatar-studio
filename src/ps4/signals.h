@@ -6,6 +6,5 @@
 namespace av {
 struct BsdSigaction { void* handler; int flags; uint32_t mask[4]; };
 extern "C" int bsdSigaction(int, const BsdSigaction*, BsdSigaction*) __asm__("sigaction");
-constexpr int kSigsys = 12;                              // an unknown system call
-constexpr int kSaSiginfo = 0x40, kSaNodefer = 0x10;
+constexpr int kSigsys = 12;  // an unknown system call
 }  // namespace av

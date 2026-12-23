@@ -69,7 +69,7 @@ test-ui: $(HOST)/ui_test $(BUILD)/samples/.done
 # the PS4 system calls.
 FAKE     := $(BUILD)/fake-ps4
 FAKE_DIR := $(BUILD)/scratch/ps4
-FAKE_SRC := $(CORE) $(UI) src/ui/assets.S src/ps4/main.cpp src/ps4/heap.cpp src/ps4/video.cpp src/ps4/menu_report.cpp src/ps4/start_log.cpp tests/ps4_test.cpp
+FAKE_SRC := $(CORE) $(UI) src/ui/assets.S src/ps4/main.cpp src/ps4/heap.cpp src/ps4/video.cpp src/ps4/menu_report.cpp tests/ps4_test.cpp
 $(FAKE)/%.cpp.o: %.cpp $(BUILD)/gen/jconfig.h
 	@mkdir -p $(@D)
 	@clang++ -g $(INC) $(CXXSTD) -DAV_PS4 -DAV_TEST_FOLDER='"$(FAKE_DIR)"' $(if $(findstring src/ps4/main,$<),-Dmain=ps4_main) \
@@ -88,7 +88,7 @@ test: $(addprefix test-,$(SUITES)) test-ui test-ps4
 # ---- PS4 -------------------------------------------------------------------
 
 TITLE      := Avatar Studio
-VERSION    := 1.05
+VERSION    := 1.06
 TITLE_ID   := AVST00001
 CONTENT_ID := IV0000-$(TITLE_ID)_00-AVATARSTUDIO0000
 
