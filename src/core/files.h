@@ -33,6 +33,7 @@ struct Listing {
 };
 
 bool looksLikePicture(const std::string& name);
+bool usbPresent(const std::string& path, const std::string& parent);  // a drive, not just its empty folder
 
 // Remembers sizes between looks at a folder, to tell finished files from
 // files that are still being uploaded.

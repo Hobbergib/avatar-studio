@@ -1,7 +1,6 @@
 #include <cmath>
+#include <cstdio>
 #include <cstring>
-#include <fcntl.h>
-#include <unistd.h>
 
 #include <orbis/Net.h>
 #include <orbis/NetCtl.h>
@@ -15,6 +14,7 @@
 #include "../ui/layout.h"
 #include "menu_report.h"
 #include "sandbox.h"
+#include "start_log.h"
 #include "video.h"
 
 using namespace av;
@@ -50,55 +50,59 @@ static Pad readPad(int handle) {
     return p;
 }
 
-// How far starting up got, in case it stops on someone's console. Goes to the
-// system log and, once we can write there, to a file they can copy.
-static std::string g_startLog, g_startFile;
-static void reached(const std::string& step) {
-    g_startLog += step + "\n";
-    sceKernelDebugOutText(0, ("Avatar Studio: " + step + "\n").c_str());
-    if (g_startFile.empty()) return;
-    const int f = open(g_startFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0777);
-    if (f < 0) return;
-    if (write(f, g_startLog.data(), g_startLog.size()) < 0) g_startFile.clear();  // the app works without it
-    close(f);
+// What the console answered, for the start-up log.
+static std::string code(int32_t c) {
+    char s[16];
+    snprintf(s, sizeof s, c < 0 ? "0x%08x" : "%d", c);
+    return s;
 }
 
 int main() {
-    for (OrbisSysModuleInternal m : {ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE, ORBIS_SYSMODULE_INTERNAL_USER_SERVICE, ORBIS_SYSMODULE_INTERNAL_PAD,
-                       ORBIS_SYSMODULE_INTERNAL_NET, ORBIS_SYSMODULE_INTERNAL_NETCTL})
-        sceSysmoduleLoadModuleInternal(m);
-    sceNetInit();
-    sceNetCtlInit();
-    sceUserServiceInitialize(nullptr);
-    int32_t user = 0;
-    if (sceUserServiceGetInitialUser(&user) != 0) sceUserServiceGetForegroundUser(&user);
-    scePadInit();
-    const int pad = scePadOpen(user, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
-
-    Video video;
-    if (!video.open()) {
-        reached("could not open the display");
-        return 1;
-    }
-    reached(std::string("version ") + kVersion + ", display open");
+    popUp(std::string("version ") + kVersion + " started");  // first, so that not seeing it means something
     Services s;
 #ifdef AV_TEST_FOLDER  // tests/ps4_test.cpp
     const std::string root = AV_TEST_FOLDER;
     s.places = {root + "/avatars", root + "/usb", root, root + "/data", root + "/shots"};
     s.store = {root + "/profile", root + "/home", root + "/avatars/backup"};
 #endif
+    // Each step says how the last one went and what comes next, so the end of
+    // the log is what the app was doing when it stopped.
+    startLog(s.places);
+    watchForCrashes();
+    reached(std::string("Avatar Studio version ") + kVersion + " started. Next: system parts");
 
-    // Arm the on-disk log now, before leaving the sandbox: this is the app's
-    // own folder, writable either way, so a console that stops in the escape
-    // below still leaves the steps in /data/avatars/start-log.txt.
-    makeFolders(s.places.inbox);
-    g_startFile = s.places.inbox + "/start-log.txt";
+    std::string loaded;
+    for (OrbisSysModuleInternal m : {ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE, ORBIS_SYSMODULE_INTERNAL_USER_SERVICE, ORBIS_SYSMODULE_INTERNAL_PAD,
+                       ORBIS_SYSMODULE_INTERNAL_NET, ORBIS_SYSMODULE_INTERNAL_NETCTL})
+        loaded += " " + code(int32_t(sceSysmoduleLoadModuleInternal(m)));
+    reached("system parts:" + loaded + ". Next: display");
+
+    static Video video;
+    std::string problem;
+    if (!video.open(&problem)) {
+        reached("could not open the display: " + problem);
+        popUp("could not open the display: " + problem);
+        for (;;) sceKernelUsleep(1000000);  // leaving main may look like a crash
+    }
+    showStartLogOn(&video);
+    reached("display open. Next: network");
+    sceSystemServiceHideSplashScreen();
+
+    const int32_t net = sceNetInit(), control = sceNetCtlInit();
+    reached("network: " + code(net) + " " + code(control) + ". Next: user");
+    sceUserServiceInitialize(nullptr);
+    int32_t user = 0;
+    int32_t found = sceUserServiceGetInitialUser(&user);
+    if (found != 0) found = sceUserServiceGetForegroundUser(&user);
+    reached("user: " + code(found) + ". Next: controller");
+    const int32_t padReady = scePadInit();
+    const int pad = scePadOpen(user, ORBIS_PAD_PORT_TYPE_STANDARD, 0, nullptr);
+    reached("controller: " + code(padReady) + " " + code(pad) + ". Next: access to the console folders");
 
 #ifndef AV_TEST_FOLDER
-    reached("about to leave the sandbox");
-    s.access = leaveSandbox([](const std::string& m) { reached("  sandbox: " + m); });  // before any threads start, so that all of them benefit
+    s.access = leaveSandbox([](const std::string& m) { reached("  " + m); });  // before any thread that needs the folders
 #endif
-    reached(s.access ? "console folders open" : "no access to the console folders");
+    reached(std::string(s.access ? "console folders open" : "no access to the console folders") + ". Next: fonts and profiles");
 
     // Everything below lives as long as the app; the PS4 closes it for us.
     auto* pool = new Pool(4);
@@ -114,7 +118,7 @@ int main() {
     fonts->setFallbacks({font + "SST-Roman.otf", font + "SSTJpPro-Regular.otf", font + "DFHEI5-SONY.ttf", font + "e046323ms.ttf"});
 
     auto* app = new App(s, *fonts, *pool);
-    reached("profiles read");
+    reached("profiles read. Next: first screen");
     double last = millis();
     for (bool first = true;; first = false) {
         const double now = millis();
@@ -124,7 +128,7 @@ int main() {
         video.show(renderer->canvas(), renderer->paint(*frame), *pool);
         fonts->endFrame();
         if (!first) continue;
-        sceSystemServiceHideSplashScreen();
-        reached("first screen shown");
+        startLogDone();
+        reached("first screen shown, start-up finished");
     }
 }

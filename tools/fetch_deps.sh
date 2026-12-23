@@ -16,6 +16,24 @@ clone libjpeg-turbo https://github.com/libjpeg-turbo/libjpeg-turbo     refs/tags
 clone libwebp       https://github.com/webmproject/libwebp             refs/tags/v1.5.0
 clone libjbc        https://github.com/bucanero/ps4-libjbc             835fe016ff0ae5dd89b9249f39cc0fe093fd07dd
 
+# Three small files every PS4 app carries. The ones in the 0.5.4 toolchain list
+# a block of memory twice; these older ones, from the same project, are what
+# Apollo Save Tool ships and runs with on real consoles.
+if [ ! -d third_party/modules ]; then
+  tmp="$(mktemp -d)"
+  from=https://raw.githubusercontent.com/OpenOrbis/OpenOrbis-PS4-Toolchain/b6c1869489a42bdcea7f6607308a9e1368532814/samples/piglet
+  curl -fsSL -o "$tmp/libc.prx" "$from/sce_module/libc.prx"
+  curl -fsSL -o "$tmp/libSceFios2.prx" "$from/sce_module/libSceFios2.prx"
+  curl -fsSL -o "$tmp/right.sprx" "$from/sce_sys/about/right.sprx"
+  (cd "$tmp" && sha256sum -c --quiet) <<'EOF'
+8ac205d14351edb241238b372b2f1c3350a6385a271483d4867fe9a33bc6e4d3  libc.prx
+905cf6b7c699eccb6b95291fc4dcaf5ce2d2605f450f36496d9b973777afa745  libSceFios2.prx
+1d7b1298bf219ad62a3452fd8ab7fe35fccf674431a24783336a6cb37f45dfed  right.sprx
+EOF
+  chmod 755 "$tmp"
+  mv "$tmp" third_party/modules
+fi
+
 if [ "${1:-}" != "--no-toolchain" ] && [ ! -d toolchain ]; then
   tmp="$(mktemp -d)"
   curl -fsSL -o "$tmp/tc.tgz" \

@@ -5,6 +5,7 @@
 #include <dirent.h>
 
 #include "libjbc.h"
+#include "signals.h"
 
 namespace av {
 namespace {
@@ -17,11 +18,7 @@ bool outside() {
 
 // Without GoldHEN its system calls don't exist, and the PS4 answers unknown
 // calls with SIGSYS, which would close the app. Ignoring the signal turns
-// that into an ordinary error. The constants are the PS4's (FreeBSD's); the
-// ones in the toolchain's signal.h are Linux's.
-struct BsdSigaction { void* handler; int flags; uint32_t mask[4]; };
-extern "C" int bsdSigaction(int, const BsdSigaction*, BsdSigaction*) __asm__("sigaction");
-constexpr int kSigsys = 12;
+// that into an ordinary error.
 void* const kIgnore = reinterpret_cast<void*>(1);
 
 // GoldHEN's own interface (GoldHEN Plugins SDK).

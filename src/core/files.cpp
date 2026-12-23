@@ -16,20 +16,6 @@ bool isFolder(const std::string& p) {
     return fileInfo(p, st) && S_ISDIR(st.st_mode);
 }
 
-// The console keeps empty /mnt/usbN folders around; a drive has its own device.
-bool usbPresent(const std::string& p, const std::string& parent) {
-    FileInfo a, b;
-    if (!fileInfo(p, a) || !S_ISDIR(a.st_mode)) return false;
-    if (fileInfo(parent, b) && a.st_dev != b.st_dev) return true;
-    DIR* d = opendir(p.c_str());
-    if (!d) return false;
-    bool any = false;
-    while (dirent* e = readdir(d))
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { any = true; break; }
-    closedir(d);
-    return any;
-}
-
 // "img2" before "img10", ignoring case.
 bool naturalLess(const std::string& a, const std::string& b) {
     size_t i = 0, j = 0;
@@ -55,6 +41,20 @@ bool naturalLess(const std::string& a, const std::string& b) {
 }
 
 }  // namespace
+
+// The console keeps empty /mnt/usbN folders around; a drive has its own device.
+bool usbPresent(const std::string& p, const std::string& parent) {
+    FileInfo a, b;
+    if (!fileInfo(p, a) || !S_ISDIR(a.st_mode)) return false;
+    if (fileInfo(parent, b) && a.st_dev != b.st_dev) return true;
+    DIR* d = opendir(p.c_str());
+    if (!d) return false;
+    bool any = false;
+    while (dirent* e = readdir(d))
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { any = true; break; }
+    closedir(d);
+    return any;
+}
 
 bool looksLikePicture(const std::string& name) {
     if (name.empty() || name[0] == '.') return false;  // includes macOS "._" companions

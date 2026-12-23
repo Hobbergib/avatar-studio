@@ -69,7 +69,7 @@ test-ui: $(HOST)/ui_test $(BUILD)/samples/.done
 # the PS4 system calls.
 FAKE     := $(BUILD)/fake-ps4
 FAKE_DIR := $(BUILD)/scratch/ps4
-FAKE_SRC := $(CORE) $(UI) src/ui/assets.S src/ps4/main.cpp src/ps4/heap.cpp src/ps4/video.cpp src/ps4/menu_report.cpp tests/ps4_test.cpp
+FAKE_SRC := $(CORE) $(UI) src/ui/assets.S src/ps4/main.cpp src/ps4/heap.cpp src/ps4/video.cpp src/ps4/menu_report.cpp src/ps4/start_log.cpp tests/ps4_test.cpp
 $(FAKE)/%.cpp.o: %.cpp $(BUILD)/gen/jconfig.h
 	@mkdir -p $(@D)
 	@clang++ -g $(INC) $(CXXSTD) -DAV_PS4 -DAV_TEST_FOLDER='"$(FAKE_DIR)"' $(if $(findstring src/ps4/main,$<),-Dmain=ps4_main) \
@@ -88,7 +88,7 @@ test: $(addprefix test-,$(SUITES)) test-ui test-ps4
 # ---- PS4 -------------------------------------------------------------------
 
 TITLE      := Avatar Studio
-VERSION    := 1.02
+VERSION    := 1.03
 TITLE_ID   := AVST00001
 CONTENT_ID := IV0000-$(TITLE_ID)_00-AVATARSTUDIO0000
 
@@ -124,7 +124,9 @@ $(PS4)/avatar.elf: $(call obj,$(PS4),$(PS4_SRC))
 
 $(ROOT)/eboot.bin: $(PS4)/avatar.elf
 	@mkdir -p $(@D)
-	$(OOBIN)/create-fself -in=$< -out=$(PS4)/avatar.oelf --eboot $@ --paid 0x3800000000000011 --authinfo $(AUTHINFO)
+	$(OOBIN)/create-fself -in=$< -out=$(PS4)/avatar.oelf --eboot $@ --sdkver $(SDK) --paid 0x3800000000000011 --authinfo $(AUTHINFO)
+# The system version the program says it was built for: 4.50, like other homebrew.
+SDK      := 0x4508101
 AUTHINFO := 000000000000000000000000001C004000FF000000000080000000000000000000000000000000000000008000400040000000000000008000000000000000080040FFFF000000F000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 
 $(HOST)/art: $(call obj,$(HOST),$(CORE) $(UI) src/ui/assets.S tools/art.cpp) $(LIBS_H)
@@ -154,8 +156,9 @@ PKG_FILES := eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.
 pkg: $(PKG)
 $(PKG): $(ROOT)/eboot.bin $(ROOT)/sce_sys/param.sfo $(ROOT)/sce_sys/icon0.png
 	@mkdir -p $(ROOT)/sce_module $(ROOT)/sce_sys/about
-	@cp $(OO)/src/modules/libc.prx $(OO)/src/modules/libSceFios2.prx $(ROOT)/sce_module/
-	@cp $(OO)/src/modules/right.sprx $(ROOT)/sce_sys/about/
+	@cp $(TP)/modules/libc.prx $(TP)/modules/libSceFios2.prx $(ROOT)/sce_module/
+	@cp $(TP)/modules/right.sprx $(ROOT)/sce_sys/about/
+	@python3 tools/check_programs.py $(addprefix $(ROOT)/,$(filter %.bin %.prx %.sprx,$(PKG_FILES)))
 	cd $(ROOT) && $(OOBIN)/create-gp4 -out pkg.gp4 --content-id=$(CONTENT_ID) --files "$(PKG_FILES)"
 	cd $(ROOT) && $(PKGTOOL) pkg_build pkg.gp4 .
 	mv $(ROOT)/$(CONTENT_ID).pkg $@

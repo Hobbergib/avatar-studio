@@ -2,7 +2,7 @@
 
 Change your PS4 profile picture on the console, using any image. For firmware 14.02 with GoldHEN.
 
-**Status:** version 1.00 crashed on opening on a real PS4 (CE-34878-0). 1.01 fixed one cause found in an emulator but still crashed on the console. 1.02 is a diagnostic build: it writes each start-up step, including each step of the GoldHEN sandbox escape, to `/data/avatars/start-log.txt` and to the system log, to show where it stops. See [What has been tested](#what-has-been-tested).
+**Status:** not yet seen working on a real PS4. Versions 1.00 and 1.01 crashed on opening there (CE-34878-0). 1.03 replaces parts of the package that differed from homebrew known to run on consoles, which may or may not be the cause. It also shows what it is doing while it opens. See [What has been tested](#what-has-been-tested).
 
 ## Install
 
@@ -11,7 +11,13 @@ Change your PS4 profile picture on the console, using any image. For firmware 14
 3. Open Settings, Debug Settings, Game, Package Installer, and choose the file.
 4. Open Avatar Studio from the home screen.
 
-If it stops while opening, `/data/avatars/start-log.txt` says how far it got. The last line is the step it was on. No file at all means it stopped before start-up could write one (before the display opened); in that case the same steps are in the PS4 system log (klog).
+If it stops while opening, leave the USB drive plugged in and open it again:
+
+- Each step shows on the TV for a moment and is written to `avatar-studio-log.txt` on the drive, and to `/data/avatars/start-log.txt`. The last line says what it was doing.
+- After a crash the TV keeps showing a report. Take a photo, then press the PS button and close the app.
+- If there is no "version 1.03 started" notification, no text on the TV and no file, it most likely stopped before any of the app's own code ran.
+
+Showing the steps makes opening take a few seconds longer.
 
 ## Use
 
@@ -70,7 +76,9 @@ The package is written to `build/avatar-studio.pkg`. The tests save a screenshot
 
 On a computer: every image format, damaged files, the avatar files (read back by a second program), interrupted and failed writes, every screen, and the PS4 program's start-up, input, display and saving code against stand-ins for the system calls. The package passes the toolchain's signature and hash checks.
 
-In the shadPS4 emulator: the finished program opening, reading a profile and pictures, using the system font files (other fonts in their place), setting an avatar and restoring the original.
+In the shadPS4 emulator: the finished program opening, reading a profile and pictures, using the system font files (other fonts in their place), the start-up log on a USB drive, and the report after a crash made on purpose. Setting an avatar and restoring the original were last tried there in 1.01.
+
+The emulator is more forgiving than a console in some ways and different in others. It can't start the helper files in this package (`sce_module`), which are the ones Apollo Save Tool ships, and it stops on Apollo itself in the same place. It was given the toolchain's own versions of those files instead. `tools/check_programs.py` checks what the emulator can't, and the build fails if it finds a problem.
 
 Not tested: anything that needs the console itself. That includes GoldHEN's sandbox access on 14.02, how soon the menu shows the new picture, real speed, and the menu report.
 
