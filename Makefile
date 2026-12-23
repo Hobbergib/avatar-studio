@@ -28,7 +28,7 @@ HCC   := clang $(HOST_SAN) -g $(INC)
 HCXX  := clang++ $(HOST_SAN) -g -mavx $(INC)
 obj    = $(patsubst %,$(1)/%.o,$(2))
 
-.PHONY: all deps test shots pkg clean
+.PHONY: all deps test pkg clean
 all: pkg
 
 deps:

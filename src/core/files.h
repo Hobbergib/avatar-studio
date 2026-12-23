@@ -1,4 +1,4 @@
-// Where pictures come from: the FTP inbox, USB drives, internal storage and
+// Where pictures come from: the inbox, USB drives, internal storage and
 // Wallhaven.
 #pragma once
 #include <cstdint>

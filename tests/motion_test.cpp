@@ -183,7 +183,7 @@ int main(int argc, char** argv) {
     smooth("deleting", kCross, {screen});
     CHECK(r.app->entries().size() == 2);
     r.press(kR1);
-    // Searching online.
+    // Searching.
     for (int i = 0; i < 3; i++) r.press(kR1);
     smooth("to the keyboard", kCross, {screen, box});
     smooth("next key", kRight, {box}, true);
